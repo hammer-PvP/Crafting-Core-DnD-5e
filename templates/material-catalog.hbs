@@ -150,9 +150,16 @@
           <p>{{description}}</p>
           <small>{{detail}}</small>
         </div>
-        <button type="button" class="{{#if present}}cc-secondary-action{{else}}cc-primary-action{{/if}}" data-action="install-content-pack" data-pack-id="{{id}}" data-pack-title="{{title}}" data-installed="{{present}}" {{#unless canInstall}}disabled{{/unless}}>
-          <i class="fa-solid {{actionIcon}}"></i> {{actionLabel}}
-        </button>
+        <div class="cc-content-pack-actions">
+          <button type="button" class="{{#if present}}cc-secondary-action{{else}}cc-primary-action{{/if}}" data-action="install-content-pack" data-pack-id="{{id}}" data-pack-title="{{title}}" data-installed="{{present}}" {{#unless canInstall}}disabled{{/unless}}>
+            <i class="fa-solid {{actionIcon}}"></i> {{actionLabel}}
+          </button>
+          {{#if safeDietarySync}}
+          <button type="button" class="cc-secondary-action" data-action="sync-culinary-dietary" title="Update native hydration and nutrition on installed Curated Culinary products and owned copies, without resetting Recipes or customized descriptions.">
+            <i class="fa-solid fa-droplet"></i> Update Nutrition &amp; Hydration
+          </button>
+          {{/if}}
+        </div>
       </section>
       {{/each}}
     </div>

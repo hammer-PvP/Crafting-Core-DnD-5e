@@ -178,7 +178,7 @@ export class CraftingCoreSettingsApp extends HandlebarsApplicationMixin(Applicat
     button.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Resyncing…';
     try {
       const result = await OperationProgressApp.run({
-        title: "Crafting Core — Resync Material Sources",
+        title: "Crafting Core — Resync Sources & Inventories",
         initial: { phase: "Resolving Materials", label: "Preparing the reverse Material source index…" },
         task: async report => {
           const sources = await MaterialSourceService.rebuild({ onProgress: report });
@@ -186,7 +186,7 @@ export class CraftingCoreSettingsApp extends HandlebarsApplicationMixin(Applicat
           return { ...sources, inventory };
         },
         summarize: result => ({
-          message: "Material Sources resynchronized successfully.",
+          message: "Material Sources and managed inventories resynchronized successfully.",
           summary: [
             { label: "Materials", value: result.materials ?? 0 },
             { label: "Linked Materials", value: result.linkedMaterials ?? 0 },
@@ -194,7 +194,9 @@ export class CraftingCoreSettingsApp extends HandlebarsApplicationMixin(Applicat
             { label: "Harvest Profiles", value: result.profiles ?? 0 },
             { label: "Inventories Synced", value: result.inventory?.updated ?? 0 },
             { label: "Icons Updated", value: result.inventory?.icons ?? 0 },
-            { label: "Source Descriptions", value: result.inventory?.sources ?? 0 }
+            { label: "Source Descriptions", value: result.inventory?.sources ?? 0 },
+            { label: "Culinary Properties", value: result.inventory?.dietaryProperties ?? 0 },
+            { label: "Culinary Descriptions", value: result.inventory?.dietaryDescriptions ?? 0 }
           ]
         })
       });

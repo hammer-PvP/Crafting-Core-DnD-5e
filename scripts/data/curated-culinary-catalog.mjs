@@ -7,7 +7,7 @@ import { canonicalMealIcon } from "./canonical-icon-catalog.mjs";
  * materializes them into the private Products and Learn Sources world Compendiums.
  */
 
-export const CURATED_CULINARY_VERSION = 8;
+export const CURATED_CULINARY_VERSION = 9;
 
 const MEAL = Object.freeze({
   HEARTY: "hearty",

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.3 - Culinary Nutrition, Hydration & Safe Sync
+
+- Added native D&D5e 6.1+ `nutritious` and `hydrating` properties to the **58 optional Hammer — Culinary consumables**: 15 Meals, 15 Non-Alcoholic Drinks, 28 Alcoholic Drinks. All Meals are nutritious; selected stews, broths and complete meals also hydrate. All non-alcoholic drinks hydrate; selected substantial grain/tonic drinks also nourish.
+- Alcohol policy is explicit: **no alcoholic drink hydrates**. Only fermented drinks (beer/ale/stout/wine/mead) are nutritious; distilled beverages (whiskey/vodka/bourbon/cachaça/spirits) receive neither property.
+- Enriched eligible Item descriptions with individual, narrative dietary notes and native `&Reference[Malnutrition]` / `&Reference[dehydration]` hyperlinks, without inventing replacement hunger/thirst statistics or changing recipes, consumption Activities, or existing mechanical effects.
+- Added **Content Packs → Hammer — Culinary → Update Nutrition & Hydration** as an **explicit GM-only**, non-destructive maintenance action. Updates existing managed Product compendium documents and recognized Actor/World/Unlinked-Token copies. Preserves GM-authored prose, unrelated Item properties and canonical artwork; updates a separately tagged dietary paragraph idempotently; does not recreate suppressed or absent Products or rewrite Recipes.
+- Enhanced the existing manual inventory resync to include managed Culinary dietary fields as well as artwork/material sources, with separate operation statistics. No World-wide automatic Actor scanning on startup.
+- Audited the existing Item Creator consumable replacement setup: all Curated Food uses shared runtime key and effect identity with `stacking: replace`; Alcohol likewise uses its separate family. No third-party Active Effects are deleted or modified. Actual multiplayer application/stacking behavior still requires live Foundry QA.
+- Preserved the v0.7.2 Crafting Hours, Downtime, Workstations, Specific Milestones, Extra Effort rules, 824 visual assets, and all existing crafting content. Static and synthetic regression tests run outside the distribution; no test or development files ship in the module ZIP.
+
 ## 0.7.2 - Timed Seconds, Downtime Batch Work & UI Polish
 
 - Timed crafting duration inputs, Recipe listings, player recipe details, and Knowledge Sources now display **seconds** again. Existing `craftingTime` values were already stored in seconds and are not migrated or multiplied; the player-facing countdown remains unchanged. Persistent Crafting Projects continue to use hours.

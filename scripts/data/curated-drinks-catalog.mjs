@@ -10,7 +10,7 @@ import { canonicalDrinkIcon } from "./canonical-icon-catalog.mjs";
  * Non-alcoholic drinks are intentionally simple native D&D5e healing consumables.
  */
 
-export const CURATED_DRINKS_VERSION = 4;
+export const CURATED_DRINKS_VERSION = 5;
 
 function alcoholic({ id, name, culture, tier, drinkType, ingredients, yieldCount, modifiers, description }) {
   return {

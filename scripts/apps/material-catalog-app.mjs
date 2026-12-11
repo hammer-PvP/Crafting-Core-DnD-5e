@@ -7,6 +7,7 @@ import { ProductSourceService } from "../services/product-source-service.mjs";
 import { MaterialEditorApp } from "./material-editor-app.mjs";
 import { OperationProgressApp } from "../ui/operation-progress.mjs";
 import { ContentPackService } from "../services/content-pack-service.mjs";
+import { InventoryResyncService } from "../services/inventory-resync-service.mjs";
 import { CatalogAuditService } from "../services/catalog-audit-service.mjs";
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
@@ -141,6 +142,7 @@ export class MaterialCatalogApp extends HandlebarsApplicationMixin(ApplicationV2
     }));
     root.querySelector('[data-action="validate-catalog"]')?.addEventListener("click", event => this.#validateCatalog(event));
     root.querySelectorAll('[data-action="install-content-pack"]').forEach(button => button.addEventListener("click", event => this.#installContentPack(event)));
+    root.querySelector('[data-action="sync-culinary-dietary"]')?.addEventListener("click", event => this.#syncCulinaryDietary(event));
     root.querySelector('[data-action="install-all-content"]')?.addEventListener("click", event => this.#installAllContent(event));
 
     root.querySelector('[data-action="create-material"]')?.addEventListener("click", event => this.#createMaterial(event));
@@ -196,6 +198,7 @@ export class MaterialCatalogApp extends HandlebarsApplicationMixin(ApplicationV2
       '[data-action="sync-materials"]',
       '[data-action="reset-curated-defaults"]',
       '[data-action="restore-curated-culinary"]',
+      '[data-action="sync-culinary-dietary"]',
       '[data-action="restore-curated-alchemy"]',
       '[data-action="restore-curated-equipment"]',
       '[data-action="sync-product-sources"]'
@@ -561,6 +564,46 @@ export class MaterialCatalogApp extends HandlebarsApplicationMixin(ApplicationV2
     if (!id || !pack) return;
     const item = await pack.getDocument(id);
     item?.sheet?.render?.({ force: true });
+  }
+
+  async #syncCulinaryDietary(event) {
+    event.preventDefault();
+    if (OperationProgressApp.busy) return;
+    const confirmed = await foundry.applications.api.DialogV2.confirm({
+      window: { title: "Update Culinary Nutrition & Hydration" },
+      content: "<p>Update <strong>Hydrating</strong> and <strong>Nutritious</strong> properties on the installed Hammer — Culinary Products and their managed copies in Actor inventories, World Items, and unlinked Tokens?</p><p>Existing Recipes, consumed resources, effects, item names and GM-written description text will be preserved. Distilled alcoholic drinks will receive neither property; fermented alcoholic drinks may be nutritious but never hydrating.</p><p>This operation only updates existing items. It does not restore intentionally deleted Products or install missing packs.</p>",
+      yes: { label: "Update Culinary Items", icon: "fa-solid fa-droplet" },
+      no: { label: "Cancel" }
+    });
+    if (!confirmed) return;
+    this.#setMaintenanceButtonsDisabled(true);
+    try {
+      const result = await OperationProgressApp.run({
+        title: "Crafting Core — Culinary Nutrition & Hydration",
+        initial: { phase: "Preparing Culinary Items", label: "Checking managed Products…" },
+        task: async report => {
+          const products = await CuratedContentService.syncDietaryProducts({ onProgress: report });
+          const inventory = await InventoryResyncService.sync({ dietaryOnly: true, onProgress: report });
+          return { products, inventory };
+        },
+        summarize: ({ products, inventory }) => ({
+          message: "Culinary Nutrition & Hydration synchronized.",
+          summary: [
+            { label: "Products Updated", value: products.updated },
+            { label: "Inventory Copies Updated", value: inventory.updated },
+            { label: "Dietary Properties", value: (products.properties ?? 0) + (inventory.dietaryProperties ?? 0) },
+            { label: "Descriptions", value: (products.descriptions ?? 0) + (inventory.dietaryDescriptions ?? 0) },
+            { label: "Suppressed / Not Installed", value: products.skipped }
+          ]
+        })
+      });
+      if (result) { this.#invalidate(); this.render({ force: true }); }
+    } catch (error) {
+      console.error(`${MODULE_ID} | Culinary dietary sync failed.`, error);
+      ui.notifications.error(error.message ?? "Culinary dietary sync failed.");
+    } finally {
+      this.#setMaintenanceButtonsDisabled(false);
+    }
   }
 
   async #installContentPack(event) {

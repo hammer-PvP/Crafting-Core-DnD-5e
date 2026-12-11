@@ -45,6 +45,29 @@ Available built-in packs include:
 
 Packs are **optional**. Installing or restoring a pack affects its managed content; it does not replace unrelated items created by the GM. You can also use ordinary D&D 5e items as ingredients without registering every item as a Crafting Core material.
 
+## Culinary Nutrition, Hydration, and Meal Effects — GM
+
+The optional **Hammer — Culinary** pack includes 58 curated Meals and Drinks. On **D&D5e 6.1.0 or later**, these items use the system's native **Nutritious** and **Hydrating** food properties. Their descriptions also explain the benefit naturally and link to the system rules for `&Reference[Malnutrition]` and `&Reference[dehydration]`.
+
+- **Meals:** all provide nourishment. Broths, stews, and complete feasts served with drinks also provide hydration.
+- **Non-alcoholic drinks:** all provide hydration; substantial barley, malt, fruit-and-root drinks and certain nectars additionally provide nourishment.
+- **Fermented alcoholic drinks:** beer, ale, stout, wine, and mead can provide nourishment, **never hydration**.
+- **Distilled spirits:** vodka, whiskey, bourbon, cachaça, and other distilled spirits provide **neither** property.
+
+These are native system properties, **not** a parallel hunger/thirst tracker. Item Creator's existing Curated Food effects use one replacement family (the newest meal replaces the previous meal buff); Curated Alcohol effects have their own replacement family. One Food and one Alcohol benefit may coexist, but eating multiple meals must not stack repeated speed or HP bonuses.
+
+### Update existing Culinary Items safely
+
+After installing the new module version in a World that **already has Hammer — Culinary**:
+
+1. Back up the World and open **Crafting Core → Materials → Content Packs** as GM.
+2. On **Hammer — Culinary**, click **Update Nutrition & Hydration** (not **Restore Defaults**).
+3. Confirm the update. It will refresh only existing managed Culinary Products and recognized copies already on Character/NPC inventories, World Items, and unlinked Tokens.
+4. Inspect one Meal, one fermented Drink, one distilled Drink, and a complete Feast in the D&D5e Item sheet's **Details → Consumable Properties**.
+5. Test consumption and verify the appropriate property/rule links and that a later meal replaces—not adds to—the earlier Food bonus.
+
+The update does **not** recreate intentionally removed Products or change Knowledge, Recipe definitions, Activities, buffs, prices, or your own descriptions. It only replaces a small, tagged dietary paragraph that Crafting Core manages; GM-written text stays in place. Re-running the update is safe and does not create duplicate paragraphs. **Restore Defaults** remains a separate, more invasive action for rebuilding the complete curated content pack. Nothing is rewritten automatically when the World starts.
+
 ## Creating a Recipe — GM
 
 Open **Crafting Core → New Recipe Draft** and fill in the sections you need:
@@ -124,7 +147,7 @@ For creature-specific harvesting, use **Scanner** from the Crafting Core window 
 
 Open **Game Settings → Crafting Core → Configure Crafting Core** for administrative configuration and maintenance.
 
-- **Resync Material Sources & Inventories:** manually refresh managed material-source information and recognized canonical images in existing inventories. It is not an automatic scan on every login.
+- **Resync Sources, Inventories & Culinary:** manually refresh managed material-source information, recognized canonical images, and the native dietary properties/text of recognized Culinary items in existing inventories. It is not an automatic scan on every login.
 - **Organize Equipment Folders:** reorganize managed equipment into the appropriate compendium folders.
 - **Recipe Import / Export:** move recipe definitions between worlds, reviewing missing ingredients and conflicts before importing.
 - **Creature Scanner Sources:** choose which Actor compendiums are analyzed for harvesting.

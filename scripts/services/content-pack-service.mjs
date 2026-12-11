@@ -196,6 +196,7 @@ export class ContentPackService {
         detail: `${culinaryProducts} Products · ${culinaryRecipes} Recipes`,
         compatible: CuratedContentService.itemCreatorCompatible(),
         canInstall: CuratedContentService.itemCreatorCompatible(),
+        safeDietarySync: Boolean(culinaryState.present && CuratedContentService.itemCreatorCompatible()),
         actionLabel: culinaryState.present ? "Restore Defaults" : "Install",
         actionIcon: culinaryState.present ? "fa-rotate-left" : "fa-download"
       },

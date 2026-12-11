@@ -1,8 +1,15 @@
 import { FLAGS, MODULE_ID } from "../constants.mjs";
 import { MaterialCatalogService } from "./material-catalog-service.mjs";
 import { ProductSourceService } from "./product-source-service.mjs";
+import { CURATED_CULINARY_RECIPES } from "../data/curated-culinary-catalog.mjs";
+import { CURATED_ALCOHOLIC_RECIPES, CURATED_NON_ALCOHOLIC_RECIPES } from "../data/curated-drinks-catalog.mjs";
+import { dietaryParagraph, mergeDietaryDescription, mergeDietaryProperties } from "../data/curated-dietary-catalog.mjs";
 
 /** Manually resync canonical artwork and managed Material Sources into existing Item copies. */
+const CULINARY_BY_PRODUCT_ID = new Map([
+  ...CURATED_CULINARY_RECIPES, ...CURATED_ALCOHOLIC_RECIPES, ...CURATED_NON_ALCOHOLIC_RECIPES
+].map(entry => [entry.productId, entry]));
+
 export class InventoryResyncService {
   static #managedRx = /<section\b[^>]*data-crafting-core-generated=["']material-sources["'][^>]*>[\s\S]*?<\/section>/gi;
   static #flavorRx = /<p\b[^>]*data-crafting-core-curated-flavor=["']true["'][^>]*>[\s\S]*?<\/p>/i;
@@ -29,17 +36,19 @@ export class InventoryResyncService {
     return `${html}${html ? "\n" : ""}${generated}`;
   }
 
-  static async sync({ onProgress=null }={}) {
+  static async sync({ onProgress=null, dietaryOnly=false }={}) {
     if (!game.user?.isGM) throw new Error("Only a GM may synchronize Crafting Core inventories.");
     const materialPack = MaterialCatalogService.pack();
     const productPack = ProductSourceService.productsPack();
-    if (!materialPack) return { checked:0, matched:0, updated:0, icons:0, sources:0, actorCount:0, tokenCount:0, worldItems:0 };
-    const [materials, products] = await Promise.all([materialPack.getDocuments(), productPack?.getDocuments?.() ?? Promise.resolve([])]);
+    if (!materialPack && !dietaryOnly) return { checked:0, matched:0, updated:0, icons:0, sources:0, dietaryProperties:0, dietaryDescriptions:0, actorCount:0, tokenCount:0, worldItems:0 };
+    const [materials, products] = await Promise.all([materialPack?.getDocuments?.() ?? Promise.resolve([]), productPack?.getDocuments?.() ?? Promise.resolve([])]);
     const materialsById = new Map(materials.filter(item => item.getFlag(MODULE_ID, FLAGS.MATERIAL_MANAGED))
       .map(item => [String(item.getFlag(MODULE_ID, FLAGS.MATERIAL_ID) ?? ""), item]));
     const productsById = new Map(products.filter(item => item.getFlag(MODULE_ID, FLAGS.PRODUCT_MANAGED))
       .map(item => [String(item.getFlag(MODULE_ID, FLAGS.PRODUCT_ID) ?? ""), item]));
-    const stats = { checked:0, matched:0, updated:0, icons:0, sources:0, actorCount:0, tokenCount:0, worldItems:0 };
+    const stats = { checked:0, matched:0, updated:0, icons:0, sources:0, dietaryProperties:0, dietaryDescriptions:0, actorCount:0, tokenCount:0, worldItems:0 };
+    const props = CONFIG?.DND5E?.itemProperties;
+    const dietarySupported = Boolean(props?.hydrating && props?.nutritious);
     const same = (a,b) => JSON.stringify(a) === JSON.stringify(b);
     const planItem = item => {
       stats.checked++;
@@ -57,6 +66,7 @@ export class InventoryResyncService {
       const productId = String(flags[FLAGS.PRODUCT_ID] ?? "");
       const product = !material && Boolean(flags[FLAGS.PRODUCT_MANAGED] && productId);
       if (!material && !product) return null;
+      if (dietaryOnly && (!product || !CULINARY_BY_PRODUCT_ID.has(productId))) return null;
       const canonical = material ? materialsById.get(materialId) : productsById.get(productId);
       if (!canonical) return null;
       stats.matched++;
@@ -65,11 +75,33 @@ export class InventoryResyncService {
         changes[`flags.${MODULE_ID}.${FLAGS.MATERIAL}`] = true;
         changes[`flags.${MODULE_ID}.${FLAGS.MATERIAL_ID}`] = materialId;
       }
-      if (canonical.img && canonical.img !== item.img && this.#isLegacyIcon(item.img) && !this.#isLegacyIcon(canonical.img)) {
+      if (!dietaryOnly && canonical.img && canonical.img !== item.img && this.#isLegacyIcon(item.img) && !this.#isLegacyIcon(canonical.img)) {
         changes.img = canonical.img;
         stats.icons++;
       }
-      if (material) {
+      if (product) {
+        const culinary = CULINARY_BY_PRODUCT_ID.get(productId);
+        // Only the products managed by Hammer — Culinary are eligible. Other
+        // user-created Products, Equipment, and Alchemy are never reclassified.
+        if (culinary && dietarySupported) {
+          const nativeProperties = mergeDietaryProperties(item.system?.properties, culinary);
+          const currentProperties = item.system?.properties instanceof Set
+            ? [...item.system.properties] : (item.system?.properties ?? []);
+          if (!same(nativeProperties, currentProperties)) {
+            changes["system.properties"] = nativeProperties;
+            stats.dietaryProperties++;
+          }
+          const oldDescription = String(item.system?.description?.value ?? "");
+          const updatedDescription = mergeDietaryDescription(oldDescription, dietaryParagraph(culinary));
+          if (updatedDescription !== oldDescription) {
+            // Add/replace just our paragraph. Existing text and Item Creator
+            // mechanical descriptions remain untouched, even when GM-customized.
+            changes["system.description.value"] = updatedDescription;
+            stats.dietaryDescriptions++;
+          }
+        }
+      }
+      if (material && !dietaryOnly) {
         const html = this.#description(item.system?.description?.value, canonical.system?.description?.value);
         if (html !== null && html !== String(item.system?.description?.value ?? "")) {
           changes["system.description.value"] = html;
@@ -109,7 +141,7 @@ export class InventoryResyncService {
         else await Item.implementation.updateDocuments(batch);
         completed += batch.length;
         onProgress?.({ phase:"Synchronizing Existing Inventories", label:job.label, current:completed, total:stats.updated,
-          overallCurrent:completed, overallTotal:stats.updated, stats:{ items:completed, icons:stats.icons, sources:stats.sources } });
+          overallCurrent:completed, overallTotal:stats.updated, stats:{ items:completed, icons:stats.icons, sources:stats.sources, dietaryProperties:stats.dietaryProperties, dietaryDescriptions:stats.dietaryDescriptions } });
       }
     }
     return stats;

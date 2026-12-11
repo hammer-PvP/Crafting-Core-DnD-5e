@@ -2191,6 +2191,12 @@
   border-radius: 7px;
   background: rgba(255,255,255,.025);
 }
+.cc-content-pack-actions { display: grid; gap: 6px; min-width: 174px; }
+.cc-content-pack-actions > button { width: 100%; white-space: normal; line-height: 1.25; }
+@media (max-width: 680px) {
+  .cc-content-pack-card { grid-template-columns: 36px minmax(0, 1fr); }
+  .cc-content-pack-actions { grid-column: 1 / -1; }
+}
 .cc-content-pack-card.installed { border-color: rgba(96,166,100,.38); background: rgba(47,83,53,.10); }
 .cc-content-pack-icon { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 6px; background: rgba(181,155,97,.10); color: var(--cc-gold); font-size: 20px; }
 .cc-content-pack-copy { min-width: 0; display: grid; gap: 4px; }

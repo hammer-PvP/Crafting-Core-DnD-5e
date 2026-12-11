@@ -2,6 +2,7 @@ import { isLegacyCatalogArt } from "../data/canonical-icon-catalog.mjs";
 import { FLAGS, KNOWLEDGE_ICONS, MODULE_ID, SETTINGS } from "../constants.mjs";
 import { CURATED_CULINARY_RECIPES, CURATED_CULINARY_VERSION } from "../data/curated-culinary-catalog.mjs";
 import { CURATED_ALCOHOLIC_RECIPES, CURATED_NON_ALCOHOLIC_RECIPES, CURATED_DRINKS_VERSION } from "../data/curated-drinks-catalog.mjs";
+import { dietaryParagraph, mergeDietaryDescription, mergeDietaryProperties } from "../data/curated-dietary-catalog.mjs";
 import { CompendiumService } from "./compendium-service.mjs";
 import { KnowledgeItemService } from "./knowledge-item-service.mjs";
 import { MaterialCatalogService } from "./material-catalog-service.mjs";
@@ -648,6 +649,60 @@ export class CuratedContentService {
     return this.sync({ restore: true, onProgress });
   }
 
+  /**
+   * Safe opt-in nutritional refresh for products already installed in this World.
+   * Never reinstalls suppressed/deleted content, rebuilds Recipes, or rewrites
+   * Activities, ActiveEffects, mechanical benefits, pricing, or custom flavor.
+   */
+  static async syncDietaryProducts({ onProgress=null }={}) {
+    if (!game.user?.isGM) throw new Error("Only a GM can synchronize Culinary dietary properties.");
+    if (!this.#supportsNativeDietaryProperties()) {
+      throw new Error("Hydrating and Nutritious properties require D&D5e 6.1.0 or later.");
+    }
+    const pack = this.productsPack();
+    if (!pack) return { checked: 0, updated: 0, properties: 0, descriptions: 0, skipped: CURATED_RECIPES.length };
+    const docs = await pack.getDocuments();
+    const byId = new Map(docs.filter(item => item.getFlag(MODULE_ID, FLAGS.PRODUCT_MANAGED))
+      .map(item => [String(item.getFlag(MODULE_ID, FLAGS.PRODUCT_ID) ?? ""), item]));
+    const state = this.state();
+    const suppressed = new Set(state.suppressedProducts);
+    const stats = { checked: 0, updated: 0, properties: 0, descriptions: 0, skipped: 0 };
+    const wasLocked = Boolean(pack.locked);
+    if (wasLocked) await pack.configure({ locked: false });
+    try {
+      for (const entry of CURATED_RECIPES) {
+        const item = !suppressed.has(entry.productId) ? byId.get(entry.productId) : null;
+        if (!item) { stats.skipped++; continue; }
+        stats.checked++;
+        const changes = {};
+        const originalProperties = item.system?.properties instanceof Set
+          ? [...item.system.properties] : (item.system?.properties ?? []);
+        const desiredProperties = mergeDietaryProperties(originalProperties, entry);
+        if (!sameValue(desiredProperties, originalProperties)) {
+          changes["system.properties"] = desiredProperties;
+          stats.properties++;
+        }
+        const originalDescription = String(item.system?.description?.value ?? "");
+        const desiredDescription = mergeDietaryDescription(originalDescription, dietaryParagraph(entry));
+        if (desiredDescription !== originalDescription) {
+          changes["system.description.value"] = desiredDescription;
+          stats.descriptions++;
+        }
+        if (Object.keys(changes).length) {
+          await item.update(changes, { render: false });
+          stats.updated++;
+        }
+        onProgress?.({ phase: "Updating Culinary Nutrition", label: item.name,
+          current: stats.checked, total: CURATED_RECIPES.length, overallCurrent: stats.checked,
+          overallTotal: CURATED_RECIPES.length, stats: { items: stats.updated,
+            properties: stats.properties, descriptions: stats.descriptions } });
+      }
+    } finally {
+      if (wasLocked) await pack.configure({ locked: true });
+    }
+    return stats;
+  }
+
   static async sync({ restore=false, onProgress=null }={}) {
     if (!game.user?.isGM) throw new Error("Only a GM can synchronize Crafting Core Curated content.");
     if (!this.itemCreatorCompatible()) throw new Error(`Persistent Curated Food and Alcohol Products require active DnD 5e Item Creator ${ITEM_CREATOR_MIN_VERSION} or newer.`);
@@ -770,6 +825,11 @@ export class CuratedContentService {
     return current && !isLegacyCatalogArt(current) ? current : entry.icon;
   }
 
+  static #supportsNativeDietaryProperties() {
+    const properties = CONFIG?.DND5E?.itemProperties;
+    return Boolean(properties?.hydrating && properties?.nutritious);
+  }
+
   static #productDescription(entry) {
     const yieldCount = Math.max(1, Number(entry.yield) || 1);
     const batch = `<p><strong>Official Recipe Yield:</strong> ${yieldCount} serving${yieldCount === 1 ? "" : "s"} per craft. This Item represents one serving.</p>`;
@@ -779,13 +839,13 @@ export class CuratedContentService {
         : entry.mealType === "hearty"
           ? "<strong>5 Temporary Hit Points</strong>"
           : "<strong>+5 ft Walking Speed</strong>";
-      return `<p>${entry.description}</p><p><strong>Meal Benefit:</strong> ${benefit}.</p><p><strong>Duration:</strong> Up to 6 hours or until the next Short Rest, whichever happens first. A Long Rest also removes the effect.</p>${batch}<p><em>Curated Food effects do not stack with another Curated Food; the newest meal replaces the previous Food family. Food and Alcohol may coexist.</em></p>`;
+      return mergeDietaryDescription(`<p>${entry.description}</p><p><strong>Meal Benefit:</strong> ${benefit}.</p><p><strong>Duration:</strong> Up to 6 hours or until the next Short Rest, whichever happens first. A Long Rest also removes the effect.</p>${batch}<p><em>Curated Food effects do not stack with another Curated Food; the newest meal replaces the previous Food family. Food and Alcohol may coexist.</em></p>`, this.#supportsNativeDietaryProperties() ? dietaryParagraph(entry) : "");
     }
     if (entry.subcategory === "alcoholic-drink") {
       const modifiers = Object.entries(entry.abilityModifiers ?? {}).map(([ability, value]) => `<strong>${ability.toUpperCase()} ${signed(value)}</strong>`).join(" / ");
-      return `<p>${entry.description}</p><p><strong>Alcohol Effect:</strong> ${modifiers}.</p><p><strong>Duration:</strong> Up to 6 hours or until the next Short Rest, whichever happens first. A Long Rest also removes the effect.</p><p><strong>Limits:</strong> Alcohol cannot raise an Ability Score above 20 or reduce one below 1.</p>${batch}<p><em>Curated Alcohol effects do not stack with another Curated Alcohol; the newest drink replaces the previous Alcohol family. Alcohol and Food may coexist.</em></p>`;
+      return mergeDietaryDescription(`<p>${entry.description}</p><p><strong>Alcohol Effect:</strong> ${modifiers}.</p><p><strong>Duration:</strong> Up to 6 hours or until the next Short Rest, whichever happens first. A Long Rest also removes the effect.</p><p><strong>Limits:</strong> Alcohol cannot raise an Ability Score above 20 or reduce one below 1.</p>${batch}<p><em>Curated Alcohol effects do not stack with another Curated Alcohol; the newest drink replaces the previous Alcohol family. Alcohol and Food may coexist.</em></p>`, this.#supportsNativeDietaryProperties() ? dietaryParagraph(entry) : "");
     }
-    return `<p>${entry.description}</p><p><strong>Refreshment:</strong> Restore <strong>${Math.max(0, Number(entry.healing) || 0)} Hit Points</strong> immediately, never above maximum HP.</p><p><strong>Duration:</strong> Instantaneous; no persistent effect.</p>${batch}<p><em>Official Crafting Core Curated Non-Alcoholic Drink.</em></p>`;
+    return mergeDietaryDescription(`<p>${entry.description}</p><p><strong>Refreshment:</strong> Restore <strong>${Math.max(0, Number(entry.healing) || 0)} Hit Points</strong> immediately, never above maximum HP.</p><p><strong>Duration:</strong> Instantaneous; no persistent effect.</p>${batch}<p><em>Official Crafting Core Curated Non-Alcoholic Drink.</em></p>`, this.#supportsNativeDietaryProperties() ? dietaryParagraph(entry) : "");
   }
 
   static #baseProductData(entry, state, existing, materialDocs, folderId) {
@@ -805,7 +865,7 @@ export class CuratedContentService {
         identified: true,
         unidentified: { description: "" },
         container: null,
-        properties: [],
+        properties: mergeDietaryProperties([], entry, { supported: this.#supportsNativeDietaryProperties() }),
         type: { value: "food", subtype: "" },
         identifier: `cc-product-${entry.id}`,
         uses: { max: "1", spent: 0, recovery: [], autoDestroy: true },
@@ -1096,6 +1156,11 @@ export class CuratedContentService {
           ? preserveExternalFlags(existing.toObject(false), clone(official))
           : mergeProductPresentation(existing.toObject(false), official, state.productBaselines?.[entry.productId], entry);
         merged.folder = folder?.id ?? null;
+        if (!restore) {
+          // Keep unrelated/custom properties, but the managed dietary classification
+          // always reflects the curated food/drink definition (including no hydrated alcohol).
+          merged.system.properties = mergeDietaryProperties(existing.system?.properties, entry, { supported: this.#supportsNativeDietaryProperties() });
+        }
         this.#validateItemSource(merged, `Curated Product ${entry.name}`);
         const hadLegacyNullDuration = [...(existing.effects ?? [])].some(effect => effect.duration?.value === null);
         await this.#updateProductDocument(existing, merged);
