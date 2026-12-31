@@ -1,5 +1,10 @@
 import { MODULE_ID, SETTINGS } from "../constants.mjs";
+import { PHANTYR_RULES_VERSION } from "../data/phantyr-catalog.mjs";
 import { MaterialCatalogService } from "./material-catalog-service.mjs";
+import { MaterialCatalogSourceService } from "./material-catalog-source-service.mjs";
+import { matchPhantyrMaterials, phantyrCreatureFacts, phantyrUnits } from "./phantyr-harvest-rules.mjs";
+
+const NO_ELIGIBLE_MATERIAL = "no-eligible-material";
 
 /**
  * Builds and stores non-destructive per-Actor harvest metadata.
@@ -57,6 +62,13 @@ export class HarvestProfileService {
       type: Object,
       default: { selected: [] }
     });
+    game.settings.register(MODULE_ID, SETTINGS.HARVEST_PROFILES_BACKUP, {
+      name: "Crafting Core Harvest Profiles Before The Last Scan",
+      scope: "world",
+      config: false,
+      type: Object,
+      default: {}
+    });
   }
 
   static raw() {
@@ -66,9 +78,11 @@ export class HarvestProfileService {
       : {};
   }
 
-  static list() {
+  /** Profiles of one material catalog (null for all). Each catalog keeps its own, so switching loses nothing. */
+  static list({ catalogSource=MaterialCatalogSourceService.active() }={}) {
     return Object.values(this.raw())
       .map(profile => this.#normalizeProfile(profile))
+      .filter(profile => !catalogSource || profile.catalogSource === catalogSource)
       .sort((a, b) => String(a.name).localeCompare(String(b.name), game.i18n.lang));
   }
 
@@ -143,6 +157,42 @@ export class HarvestProfileService {
     delete all[String(id)];
     await game.settings.set(MODULE_ID, SETTINGS.HARVEST_PROFILES, all);
     Hooks.callAll(`${MODULE_ID}.harvestProfilesChanged`, String(id));
+  }
+
+  /** Stored profiles of the active catalog, as they are now. */
+  static snapshotActive() {
+    const catalogSource = MaterialCatalogSourceService.active();
+    return {
+      at: Date.now(),
+      catalogSource,
+      profiles: Object.fromEntries(Object.entries(this.raw())
+        .filter(([, profile]) => MaterialCatalogSourceService.normalize(profile?.catalogSource) === catalogSource))
+    };
+  }
+
+  /** One backup is kept for the World: the profiles replaced by the most recent scan. */
+  static async saveBackup(snapshot) {
+    if (!game.user?.isGM) throw new Error("Only a GM can back up Harvest Profiles.");
+    await game.settings.set(MODULE_ID, SETTINGS.HARVEST_PROFILES_BACKUP, snapshot);
+  }
+
+  static backupInfo() {
+    const backup = game.settings.get(MODULE_ID, SETTINGS.HARVEST_PROFILES_BACKUP) ?? {};
+    const count = Object.keys(backup.profiles ?? {}).length;
+    if (!count || backup.catalogSource !== MaterialCatalogSourceService.active()) return null;
+    return { at: Number(backup.at) || 0, count };
+  }
+
+  static async restoreBackup() {
+    if (!game.user?.isGM) throw new Error("Only a GM can restore Harvest Profiles.");
+    if (!this.backupInfo()) throw new Error("There are no previous Harvest Profiles to restore.");
+    const backup = foundry.utils.deepClone(game.settings.get(MODULE_ID, SETTINGS.HARVEST_PROFILES_BACKUP));
+    const others = Object.fromEntries(Object.entries(this.raw())
+      .filter(([, profile]) => MaterialCatalogSourceService.normalize(profile?.catalogSource) !== backup.catalogSource));
+    await game.settings.set(MODULE_ID, SETTINGS.HARVEST_PROFILES, { ...others, ...backup.profiles });
+    await game.settings.set(MODULE_ID, SETTINGS.HARVEST_PROFILES_BACKUP, {});
+    Hooks.callAll(`${MODULE_ID}.harvestProfilesChanged`, null);
+    return Object.keys(backup.profiles).length;
   }
 
   static async migrateStoredProfilesToPools() {
@@ -291,10 +341,15 @@ export class HarvestProfileService {
     const requested = [...new Set((collections ?? []).map(String).filter(Boolean))];
     if (!requested.length) throw new Error("Choose at least one Actor Compendium to scan.");
 
-    const materials = await MaterialCatalogService.installedEntries();
+    const catalogSource = MaterialCatalogSourceService.active();
+    const isPhantyr = catalogSource === MaterialCatalogSourceService.SOURCES.PHANTYR;
+    const materials = MaterialCatalogSourceService.filterEntries(await MaterialCatalogService.installedEntries(), catalogSource);
+    if (isPhantyr && !materials.length) throw new Error("Install the PHANTYR content pack before scanning.");
     const creatureNatures = new Set(materials.filter(m => m.family === "creature").map(m => m.nature));
     const existing = this.raw();
-    const existingByUuid = new Map(Object.values(existing).map(profile => [String(profile.sourceUuid), profile]));
+    const existingByUuid = new Map(Object.values(existing)
+      .filter(profile => MaterialCatalogSourceService.normalize(profile.catalogSource) === catalogSource)
+      .map(profile => [String(profile.sourceUuid), profile]));
     const configuredPackMeta = new Map(this.configuredActorPacks().map(pack => [pack.collection, pack]));
     const candidates = [];
     const skippedPacks = [];
@@ -315,7 +370,7 @@ export class HarvestProfileService {
         const actorType = String(entry.type ?? "");
         const creatureType = String(foundry.utils.getProperty(entry, "system.details.type.value") ?? "");
         if (actorType && actorType !== "npc") continue;
-        if (creatureType && !creatureNatures.has(creatureType)) continue;
+        if (!isPhantyr && creatureType && !creatureNatures.has(creatureType)) continue;
         candidates.push({ pack, id: entry._id ?? entry.id, entry });
       }
     }
@@ -324,9 +379,10 @@ export class HarvestProfileService {
     let scanned = 0;
     let skipped = 0;
     let failed = 0;
+    let unmatched = 0; // Read correctly, but this catalog has nothing for the creature.
     const failures = [];
     const total = candidates.length;
-    onProgress?.({ completed, total, phase: "index", scanned, skipped, failed });
+    onProgress?.({ completed, total, phase: "index", scanned, skipped, unmatched, failed });
 
     for (let offset = 0; offset < candidates.length; offset += this.SCAN_BATCH_SIZE) {
       const batch = candidates.slice(offset, offset + this.SCAN_BATCH_SIZE);
@@ -335,40 +391,46 @@ export class HarvestProfileService {
           const actor = await candidate.pack.getDocument(candidate.id);
           if (!actor || String(actor.type) !== "npc") return { status: "skipped" };
           const creatureType = String(actor.system?.details?.type?.value ?? "");
-          if (!creatureNatures.has(creatureType)) return { status: "skipped" };
+          if (!isPhantyr && !creatureNatures.has(creatureType)) return { status: "skipped" };
           const previous = existingByUuid.get(String(actor.uuid));
-          const profile = await this.analyzeActor(actor, { materials, previous });
+          const profile = await this.analyzeActor(actor, { materials, previous, catalogSource });
+          // In PHANTYR many creatures yield nothing. Only an existing profile is worth rewriting as empty.
+          const unmatched = isPhantyr && !profile.slots.some(slot => slot.materialIds.length);
+          if (unmatched && !previous) return { status: "unmatched" };
           profile.sourcePack = candidate.pack.collection;
           profile.sourcePackLabel = String(candidate.pack.title ?? candidate.pack.metadata?.label ?? candidate.pack.collection);
           const sourceMeta = configuredPackMeta.get(candidate.pack.collection);
           profile.sourceId = String(sourceMeta?.sourceId ?? "");
           profile.sourceLabel = String(sourceMeta?.sourceLabel ?? profile.sourcePackLabel);
           profile.sourcePriority = Number(sourceMeta?.sourcePriority ?? 9999);
-          return { status: "scanned", profile };
+          return { status: unmatched ? "unmatched" : "scanned", profile };
         } catch (error) {
+          if (error?.code === NO_ELIGIBLE_MATERIAL) return { status: "unmatched" };
           return { status: "failed", error, candidate };
         }
       }));
 
       for (const result of results) {
         completed += 1;
-        if (result.status === "scanned") {
+        if (result.profile) {
           existing[result.profile.id] = result.profile;
           existingByUuid.set(result.profile.sourceUuid, result.profile);
-          scanned += 1;
-        } else if (result.status === "failed") {
+        }
+        if (result.status === "scanned") scanned += 1;
+        else if (result.status === "unmatched") unmatched += 1;
+        else if (result.status === "failed") {
           failed += 1;
           const label = result.candidate?.entry?.name ?? result.candidate?.id ?? "Actor";
           failures.push(`${label}: ${result.error?.message ?? result.error}`);
           console.warn(`${MODULE_ID} | Creature scan failed for ${label}.`, result.error);
         } else skipped += 1;
       }
-      onProgress?.({ completed, total, phase: "documents", scanned, skipped, failed });
+      onProgress?.({ completed, total, phase: "documents", scanned, skipped, unmatched, failed });
     }
 
     await game.settings.set(MODULE_ID, SETTINGS.HARVEST_PROFILES, existing);
     Hooks.callAll(`${MODULE_ID}.harvestProfilesChanged`, null);
-    return { packs: requested.length, skippedPacks, total, scanned, skipped, failed, failures };
+    return { packs: requested.length, skippedPacks, total, scanned, skipped, unmatched, failed, failures };
   }
 
   static async reanalyze(id) {
@@ -379,7 +441,7 @@ export class HarvestProfileService {
     if (typeof resolver !== "function") throw new Error("Foundry UUID resolver is unavailable.");
     const actor = await resolver(current.sourceUuid);
     if (!actor) throw new Error("The source Actor is no longer available.");
-    const profile = await this.analyzeActor(actor, { previous: current });
+    const profile = await this.analyzeActor(actor, { previous: current, catalogSource: current.catalogSource });
     profile.sourcePack = current.sourcePack;
     profile.sourcePackLabel = current.sourcePackLabel;
     profile.sourceId = current.sourceId;
@@ -389,8 +451,9 @@ export class HarvestProfileService {
   }
 
   /** Analyze one D&D5e NPC into deterministic anatomy, four rarity pools, and one separate Essence slot. */
-  static async analyzeActor(actor, { materials=null, previous=null }={}) {
-    const entries = materials ?? await MaterialCatalogService.installedEntries();
+  static async analyzeActor(actor, { materials=null, previous=null, catalogSource=MaterialCatalogSourceService.active() }={}) {
+    const entries = materials ?? MaterialCatalogSourceService.filterEntries(await MaterialCatalogService.installedEntries(), catalogSource);
+    if (catalogSource === MaterialCatalogSourceService.SOURCES.PHANTYR) return this.#analyzePhantyrActor(actor, entries, previous);
     const nature = String(actor.system?.details?.type?.value ?? "").toLowerCase();
     const analysis = this.#inferAnatomy(actor, nature);
     const essenceAnalysis = this.#inferEssenceAffinities(actor, entries.filter(entry => entry.family === "essence"), analysis);
@@ -412,7 +475,11 @@ export class HarvestProfileService {
     });
     analysis.sourceRuleScores = sourceRuleScores;
     analysis.sourceRuleReasons = sourceRuleReasons;
-    if (!available.length) throw new Error(`No eligible curated Creature Harvest materials exist for type "${nature || "unknown"}".`);
+    if (!available.length) {
+      const error = new Error(`No eligible curated Creature Harvest materials exist for type "${nature || "unknown"}".`);
+      error.code = NO_ELIGIBLE_MATERIAL;
+      throw error;
+    }
 
     const cr = Number(actor.system?.details?.cr ?? 0) || 0;
     const legendarySource = cr >= 17
@@ -449,6 +516,46 @@ export class HarvestProfileService {
     });
   }
 
+  static #analyzePhantyrActor(actor, entries, previous) {
+    const facts = phantyrCreatureFacts(actor);
+    const { materials, reasons } = matchPhantyrMaterials(facts, entries);
+    const units = String(phantyrUnits(facts.size));
+    const slots = this.HARVEST_POOL_SPECS.map(spec => {
+      const rows = materials.filter(material => spec.rarities.includes(material.rarity));
+      return {
+        id: spec.id,
+        materialIds: rows.map(material => material.id),
+        chance: Math.max(0, ...rows.map(material => Number(material.chance) || 0)),
+        quantityOverrides: Object.fromEntries(rows.map(material => [material.id, units])),
+        generated: true
+      };
+    });
+    return this.#normalizeProfile({
+      id: previous?.id ?? foundry.utils.randomID(20),
+      catalogSource: MaterialCatalogSourceService.SOURCES.PHANTYR,
+      rulesVersion: PHANTYR_RULES_VERSION,
+      sourceUuid: String(actor.uuid),
+      sourcePack: previous?.sourcePack ?? String(actor.pack ?? ""),
+      sourcePackLabel: previous?.sourcePackLabel ?? "",
+      sourceId: previous?.sourceId ?? "",
+      sourceLabel: previous?.sourceLabel ?? "",
+      sourcePriority: previous?.sourcePriority ?? 9999,
+      name: String(actor.name ?? "Creature"),
+      img: String(actor.img ?? "icons/svg/mystery-man.svg"),
+      actorType: String(actor.type ?? "npc"),
+      creatureType: facts.type,
+      creatureTypeLabel: facts.type ? this.creatureTypeLabel(facts.type) : "",
+      subtype: String(actor.system?.details?.type?.subtype ?? actor.system?.details?.type?.custom ?? ""),
+      cr: Number(actor.system?.details?.cr ?? 0) || 0,
+      size: String(actor.system?.traits?.size ?? ""),
+      analysis: { reasons: [...reasons, `Units by creature size: ${units}.`] },
+      slots,
+      essenceSlot: { enabled: false },
+      pinpointOverrides: Array.isArray(previous?.pinpointOverrides) ? previous.pinpointOverrides : [],
+      analyzedAt: Date.now()
+    });
+  }
+
   static creatureTypeLabel(value) {
     const key = String(value ?? "");
     const config = CONFIG.DND5E?.creatureTypes?.[key];
@@ -466,10 +573,10 @@ export class HarvestProfileService {
   }
 
   static async materialOptions({ nature=null, includeAll=false, includeMaterialIds=[] }={}) {
-    const entries = await MaterialCatalogService.installedEntries();
+    const entries = MaterialCatalogSourceService.filterSelectable(await MaterialCatalogService.installedEntries());
     const forced = new Set((includeMaterialIds ?? []).map(String).filter(Boolean));
     return entries
-      .filter(entry => includeAll || (entry.family === "creature" && ((!nature || entry.nature === nature) || forced.has(entry.id))))
+      .filter(entry => includeAll || (entry.family === "creature" && ((!nature || entry.nature === nature || (entry.sourceRules?.types ?? []).includes(nature)) || forced.has(entry.id))))
       .sort((a, b) => {
         const ar = MaterialCatalogService.RARITIES.indexOf(a.rarity);
         const br = MaterialCatalogService.RARITIES.indexOf(b.rarity);
@@ -1072,6 +1179,7 @@ export class HarvestProfileService {
     return {
       ...foundry.utils.deepClone(profile ?? {}),
       id: String(profile?.id || foundry.utils.randomID(20)),
+      catalogSource: MaterialCatalogSourceService.normalize(profile?.catalogSource),
       sourceUuid: String(profile?.sourceUuid ?? ""),
       sourcePack: String(profile?.sourcePack ?? ""),
       sourcePackLabel: String(profile?.sourcePackLabel ?? ""),

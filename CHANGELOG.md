@@ -1,5 +1,47 @@
 # Changelog
 
+## 0.8.0 — World Setup, Tidy 5e Sheets & PHANTYR
+
+Setting up a World now happens in one window, in order. Crafting also works in Tidy 5e Sheets, recipes are easier to find and customize, and PHANTYR joins as an optional pack.
+
+**Before you update:** back up your World. Known recipes, active Projects, homebrew and installed packs stay as they are. Nothing installs, scans or updates by itself.
+
+**World Setup**
+
+- **Configure Crafting Core** is now **World Setup**, with three steps: Sources, Materials & Products, and Creature Scan. Worlds already in use are recognized as configured.
+- Packs, creature scans and maintenance tools now live in this window. The main window keeps Drafts, Knowledge Base, Learn Sources and Generate.
+- The source lists show only compendiums with creatures or physical items. The others are one click away.
+- Scanning again keeps the previous Harvest Profiles, and you can restore them once.
+- **Hammer — Materials** is now called **Curated Items**. The content is the same.
+- Packs show **Update Available** when a newer version of their content exists.
+
+**Tidy 5e Sheets**
+
+- Characters using Tidy 5e Sheets have the **Crafting** tab, with the same screen and rules as the default sheet.
+- If your Tidy tabs were already customized, Crafting Core asks once whether to add the tab. You can also do it later in **World Setup → Maintenance**.
+
+**Finding and customizing recipes**
+
+- Drafts, Knowledge Base and the Crafting tab have a search. In Drafts and Knowledge Base it also finds the crafted item's name.
+- **Edit Crafted Item** opens the item a recipe creates.
+- Pack recipes you change and publish are marked **Customized**, and **Update** and **Restore Defaults** keep them. To get the original back, unpublish the recipe and restore the pack. Recipes changed in an earlier version need to be edited and published again to get this protection.
+- In the Culinary, Alchemy & Inscription and Equipment packs, **Restore Defaults** still returns finished items to the original.
+
+**PHANTYR (optional)**
+
+- 57 materials and 72 recipes, read from your own PHANTYR — Mecânicas module, version 1.4.0 or newer.
+- A World uses Curated Items or PHANTYR, never both. You can switch without losing content.
+- Recipes follow the book's rests, workshop days, checks and tool proficiencies.
+- Finished PHANTYR items you edit are what your players craft.
+- A recipe's gold cost is shown but not charged. The simple and superior versions are separate recipes.
+
+**Compendiums and safety**
+
+- Compendium folders are created only when something goes into them. **Remove Empty Folders** and **Organize Materials**, in Maintenance, tidy up older Worlds.
+- **Check Known Recipes** compares what each character knows now with what they knew before the update.
+
+Requires Foundry VTT 14.367 or newer and D&D5e 6.0 to 6.1.
+
 ## 0.7.3 - Culinary Nutrition, Hydration & Safe Sync
 
 - Added native D&D5e 6.1+ `nutritious` and `hydrating` properties to the **58 optional Hammer — Culinary consumables**: 15 Meals, 15 Non-Alcoholic Drinks, 28 Alcoholic Drinks. All Meals are nutritious; selected stews, broths and complete meals also hydrate. All non-alcoholic drinks hydrate; selected substantial grain/tonic drinks also nourish.

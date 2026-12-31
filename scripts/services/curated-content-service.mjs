@@ -5,6 +5,7 @@ import { CURATED_ALCOHOLIC_RECIPES, CURATED_NON_ALCOHOLIC_RECIPES, CURATED_DRINK
 import { dietaryParagraph, mergeDietaryDescription, mergeDietaryProperties } from "../data/curated-dietary-catalog.mjs";
 import { CompendiumService } from "./compendium-service.mjs";
 import { KnowledgeItemService } from "./knowledge-item-service.mjs";
+import { MaterialCatalogSourceService } from "./material-catalog-source-service.mjs";
 import { MaterialCatalogService } from "./material-catalog-service.mjs";
 import { RecipeService } from "./recipe-service.mjs";
 import { ProductSourceService } from "./product-source-service.mjs";
@@ -527,7 +528,6 @@ export class CuratedContentService {
 
   static async ensureProductsPack() {
     const pack = await CompendiumService.ensureWorldItemPack({ name: this.PRODUCTS_PACK_NAME, label: this.PRODUCTS_PACK_LABEL });
-    await CompendiumService.ensurePackFolders(pack, this.#productFolders());
     return pack;
   }
 
@@ -537,6 +537,8 @@ export class CuratedContentService {
     pack.render?.(true);
     return true;
   }
+
+  static get CONTENT_VERSION() { return CURATED_CONTENT_VERSION; }
 
   static #productFolders() {
     return [
@@ -641,6 +643,7 @@ export class CuratedContentService {
 
   static async restoreAll({ onProgress=null }={}) {
     if (!game.user?.isGM) throw new Error("Only a GM can restore Crafting Core Curated content.");
+    MaterialCatalogSourceService.assertPackAllowed("hammer-culinary");
     if (!this.itemCreatorCompatible()) throw new Error(`Persistent Curated Food and Alcohol Products require active DnD 5e Item Creator ${ITEM_CREATOR_MIN_VERSION} or newer.`);
     const state = this.state();
     state.suppressedProducts = [];
@@ -1123,7 +1126,9 @@ export class CuratedContentService {
     const wasLocked = Boolean(pack.locked);
     if (wasLocked) await pack.configure({ locked: false });
     try {
-      const folders = await CompendiumService.ensurePackFolders(pack, this.#productFolders());
+      const folders = await CompendiumService.ensurePackFolders(pack, this.#productFolders(), {
+        only: CURATED_RECIPES.filter(entry => !state.suppressedProducts.includes(entry.productId)).map(entry => this.#productFolderKey(entry))
+      });
       let docs = await pack.getDocuments();
       const byId = new Map(docs.map(item => [String(item.getFlag(MODULE_ID, FLAGS.PRODUCT_ID) ?? ""), item]).filter(([id]) => id));
       const suppressed = new Set(state.suppressedProducts);
@@ -1252,7 +1257,9 @@ export class CuratedContentService {
     const wasLocked = Boolean(pack.locked);
     if (wasLocked) await pack.configure({ locked: false });
     try {
-      const folders = await CompendiumService.ensurePackFolders(pack, this.#knowledgeFolders());
+      const folders = await CompendiumService.ensurePackFolders(pack, this.#knowledgeFolders(), {
+        only: CURATED_RECIPES.filter(entry => !state.suppressedRecipes.includes(entry.recipeId) && productDocs.has(entry.productId)).map(entry => this.#knowledgeFolderKey(entry))
+      });
       let docs = await pack.getDocuments();
       const byRecipeId = new Map(docs.map(item => [String(item.getFlag(MODULE_ID, FLAGS.KNOWLEDGE_RECIPE_ID) ?? ""), item]).filter(([id]) => id));
       const suppressed = new Set(state.suppressedRecipes);
@@ -1290,6 +1297,10 @@ export class CuratedContentService {
           };
         }
         baselines[entry.recipeId] = normalizedRecipeBaseline(officialRecipe);
+        if (await KnowledgeItemService.keepCustomized(existing, CURATED_CONTENT_VERSION)) {
+          report(entry);
+          continue;
+        }
         const folder = folders.get(this.#knowledgeFolderKey(entry)) ?? folders.get("curated") ?? null;
         const targetFolderId = String(folder?.id ?? "");
         const currentFolderId = String(existing?.folder?.id ?? existing?.folder ?? "");

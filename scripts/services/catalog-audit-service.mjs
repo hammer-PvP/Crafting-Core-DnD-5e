@@ -45,7 +45,7 @@ export class CatalogAuditService {
       needsReview: productStatuses.filter(value => value === ProductSourceService.STATUS.NEEDS_REVIEW).length
     };
     const packStates = await ContentPackService.statusCards();
-    const incompletePacks = packStates.filter(row => row.needsRestore).length;
+    const incompletePacks = packStates.filter(row => row.needsRestore && !row.blocked).length;
     issues.incompletePacks = incompletePacks;
     const issueCount = Object.values(issues).reduce((sum, value) => sum + Number(value || 0), 0);
     return {

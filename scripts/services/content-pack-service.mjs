@@ -1,20 +1,24 @@
 import { FLAGS, MODULE_ID, SETTINGS } from "../constants.mjs";
 import { CURATED_CULINARY_RECIPES } from "../data/curated-culinary-catalog.mjs";
-import { CURATED_ALCHEMY_MATERIAL_IDS, CURATED_ALCHEMY_PRODUCTS, CURATED_ALCHEMY_RECIPES } from "../data/curated-alchemy-catalog.mjs";
-import { DEFAULT_MATERIALS } from "../data/material-catalog.mjs";
+import { CURATED_ALCHEMY_MATERIAL_IDS, CURATED_ALCHEMY_PRODUCTS, CURATED_ALCHEMY_RECIPES, CURATED_ALCHEMY_VERSION } from "../data/curated-alchemy-catalog.mjs";
+import { DEFAULT_MATERIALS, MATERIAL_CATALOG_VERSION } from "../data/material-catalog.mjs";
 import { MaterialCatalogService } from "./material-catalog-service.mjs";
 import { CuratedContentService } from "./curated-content-service.mjs";
 import { CuratedAlchemyService } from "./curated-alchemy-service.mjs";
 import { CuratedEquipmentService } from "./curated-equipment-service.mjs";
 import { ProductSourceService } from "./product-source-service.mjs";
 import { KnowledgeItemService } from "./knowledge-item-service.mjs";
+import { MaterialCatalogSourceService } from "./material-catalog-source-service.mjs";
+import { PhantyrContentService } from "./phantyr-content-service.mjs";
+import { PHANTYR_CATALOG_VERSION, PHANTYR_PACK_ID } from "../data/phantyr-catalog.mjs";
 
 const ARCHITECTURE_VERSION = 1;
 const PACKS = Object.freeze({
   MATERIALS: "hammer-materials",
   CULINARY: "hammer-culinary",
   ALCHEMY: "hammer-alchemy-inscription",
-  EQUIPMENT: "srd-equipment"
+  EQUIPMENT: "srd-equipment",
+  PHANTYR: PHANTYR_PACK_ID
 });
 
 function ownFlags(row) { return row?.flags?.[MODULE_ID] ?? {}; }
@@ -27,10 +31,11 @@ function packFromKind(kind="") {
 }
 function sourceLabel(packId, origin="world") {
   return ({
-    [PACKS.MATERIALS]: "Hammer — Materials",
+    [PACKS.MATERIALS]: "Curated Items",
     [PACKS.CULINARY]: "Hammer — Culinary",
     [PACKS.ALCHEMY]: "Hammer — Alchemy & Inscription",
-    [PACKS.EQUIPMENT]: "SRD Equipment Crafting"
+    [PACKS.EQUIPMENT]: "SRD Equipment Crafting",
+    [PACKS.PHANTYR]: "PHANTYR"
   })[packId] ?? (origin === "external" ? "External" : "World");
 }
 
@@ -124,13 +129,15 @@ export class ContentPackService {
     const [materialIndex, productIndex, recipeIndex, equipmentExpected] = await Promise.all([
       this.#index(MaterialCatalogService.pack(), [
         `flags.${MODULE_ID}.${FLAGS.MATERIAL}`, `flags.${MODULE_ID}.${FLAGS.MATERIAL_ID}`,
-        `flags.${MODULE_ID}.${FLAGS.MATERIAL_MANAGED}`, `flags.${MODULE_ID}.${FLAGS.CONTENT_PACK_ID}`
+        `flags.${MODULE_ID}.${FLAGS.MATERIAL_MANAGED}`, `flags.${MODULE_ID}.${FLAGS.CONTENT_PACK_ID}`,
+        `flags.${MODULE_ID}.${FLAGS.CURATED_VERSION}`, `flags.${MODULE_ID}.${FLAGS.MATERIAL_CATALOG_VERSION}`
       ]),
       this.#index(ProductSourceService.productsPack(), [
         `flags.${MODULE_ID}.${FLAGS.CURATED_KIND}`, `flags.${MODULE_ID}.${FLAGS.CONTENT_PACK_ID}`
       ]),
       this.#index(KnowledgeItemService.pack(), [
-        `flags.${MODULE_ID}.${FLAGS.CURATED_KIND}`, `flags.${MODULE_ID}.${FLAGS.CONTENT_PACK_ID}`
+        `flags.${MODULE_ID}.${FLAGS.CURATED_KIND}`, `flags.${MODULE_ID}.${FLAGS.CONTENT_PACK_ID}`,
+        `flags.${MODULE_ID}.${FLAGS.CURATED_VERSION}`
       ]),
       CuratedEquipmentService.expectedVariantCount()
     ]);
@@ -146,6 +153,14 @@ export class ContentPackService {
     const alchemyRecipes = recipeKinds("alchemy-recipe");
     const equipmentProducts = productKinds("equipment-product");
     const equipmentRecipes = recipeKinds("equipment-recipe");
+
+    // Installed content records the version it came from; rows written before that count as version 1.
+    const isOlder = (packId, version) => [...materialIndex, ...recipeIndex].some(row => {
+      const flags = ownFlags(row);
+      if (String(flags?.[FLAGS.CONTENT_PACK_ID] ?? "") !== packId) return false;
+      const installed = flags[FLAGS.MATERIAL_MANAGED] ? flags[FLAGS.MATERIAL_CATALOG_VERSION] : flags[FLAGS.CURATED_VERSION];
+      return (Number(installed) || 1) < (flags[FLAGS.MATERIAL_MANAGED] ? MATERIAL_CATALOG_VERSION : version);
+    });
 
     const makeState = ({ present, complete }) => ({
       present, complete, installed: complete, needsRestore: present && !complete,
@@ -177,9 +192,9 @@ export class ContentPackService {
         && equipmentRecipes >= equipmentExpected
     });
 
-    return [
+    const cards = [
       {
-        id: PACKS.MATERIALS, icon: "fa-boxes-stacked", title: "Hammer — Materials",
+        id: PACKS.MATERIALS, icon: "fa-boxes-stacked", title: "Curated Items",
         description: "Core crafting Materials for Harvesting, Gathering and trade recipes.",
         ...materialsState,
         current: coreMaterials, expected: coreMaterialIds.size,
@@ -222,30 +237,119 @@ export class ContentPackService {
         actionIcon: equipmentState.present ? "fa-rotate-left" : "fa-download"
       }
     ];
+
+    const phantyrRows = index => index.filter(row => String(ownFlags(row)?.[FLAGS.CONTENT_PACK_ID] ?? "") === PACKS.PHANTYR).length;
+    const phantyrMaterials = phantyrRows(materialIndex);
+    const phantyrRecipes = phantyrRows(recipeIndex);
+    const phantyrProducts = phantyrRows(productIndex);
+    const phantyrPresent = phantyrMaterials > 0 || phantyrProducts > 0 || phantyrRecipes > 0;
+    const phantyrStatus = MaterialCatalogSourceService.phantyrStatus();
+    if (phantyrStatus.available || phantyrPresent) {
+      const expected = PhantyrContentService.expected();
+      const state = makeState({
+        present: phantyrPresent,
+        complete: phantyrMaterials >= expected.materials && phantyrProducts >= expected.products && phantyrRecipes >= expected.recipes
+      });
+      const updateAvailable = phantyrPresent && phantyrStatus.available && isOlder(PACKS.PHANTYR, PHANTYR_CATALOG_VERSION);
+      cards.push({
+        id: PACKS.PHANTYR, icon: "fa-dragon", title: "PHANTYR",
+        description: "PHANTYR Materials, finished Items and Recipes, read from the PHANTYR module installed in this World.",
+        ...state,
+        // An alternative catalog, so "Install Missing Packs" leaves it to the GM.
+        standalone: true,
+        current: phantyrMaterials + phantyrProducts + phantyrRecipes, expected: expected.materials + expected.products + expected.recipes,
+        detail: phantyrStatus.available ? `${phantyrMaterials} Materials · ${phantyrProducts} Products · ${phantyrRecipes} Recipes` : phantyrStatus.reason,
+        canInstall: phantyrStatus.available,
+        actionLabel: updateAvailable ? "Update" : phantyrPresent ? "Restore Defaults" : "Install",
+        actionIcon: phantyrPresent ? "fa-rotate-left" : "fa-download"
+      });
+    }
+    const versions = {
+      [PACKS.MATERIALS]: MATERIAL_CATALOG_VERSION, [PACKS.CULINARY]: CuratedContentService.CONTENT_VERSION, [PACKS.ALCHEMY]: CURATED_ALCHEMY_VERSION,
+      [PACKS.EQUIPMENT]: CuratedEquipmentService.CONTENT_VERSION, [PACKS.PHANTYR]: PHANTYR_CATALOG_VERSION
+    };
+    for (const card of cards) {
+      card.version = versions[card.id];
+      card.updateAvailable = Boolean(card.present && card.canInstall && isOlder(card.id, card.version));
+      if (card.updateAvailable && card.complete) card.statusLabel = "Update Available";
+    }
+    return cards.map(card => {
+      const blockedReason = MaterialCatalogSourceService.packBlockedReason(card.id);
+      return { ...card, ...this.#requirements(card, materialsState.complete), blocked: Boolean(blockedReason), blockedReason };
+    });
   }
 
   static async install(packId, { onProgress=null }={}) {
     if (!game.user?.isGM) throw new Error("Only a GM can install Crafting Core content packs.");
     const id = String(packId ?? "");
+    if (!Object.values(PACKS).includes(id)) throw new Error("Unknown Crafting Core content pack.");
+    MaterialCatalogSourceService.assertPackAllowed(id);
+    if (id === PACKS.PHANTYR) return PhantyrContentService.restoreAll({ onProgress });
+    // Check what a pack needs before the first write, so a pack that cannot install leaves nothing behind.
+    const missing = this.#missingRequirement(id);
+    if (missing) throw new Error(missing);
     if (id !== PACKS.MATERIALS) await this.#ensureCoreMaterials({ onProgress });
+    const result = await this.#installHammer(id, { onProgress });
+    // Installing one of our packs is a choice of catalog in a World that had none.
+    if (!MaterialCatalogSourceService.chosen()) await MaterialCatalogSourceService.setActive(MaterialCatalogSourceService.SOURCES.HAMMER);
+    return result;
+  }
+
+  static async #installHammer(id, { onProgress=null }={}) {
     if (id === PACKS.MATERIALS) return MaterialCatalogService.sync({ onProgress, includeAlchemy: false });
     if (id === PACKS.CULINARY) return CuratedContentService.restoreAll({ onProgress });
     if (id === PACKS.ALCHEMY) return CuratedAlchemyService.restoreAll({ onProgress });
-    if (id === PACKS.EQUIPMENT) return CuratedEquipmentService.restoreAll({ onProgress });
-    throw new Error("Unknown Crafting Core content pack.");
+    return CuratedEquipmentService.restoreAll({ onProgress });
+  }
+
+  /** Switch the World's catalog and, when asked, install its materials. A failed install undoes the switch. */
+  static async useCatalog(catalog, { install=false, onProgress=null }={}) {
+    if (!game.user?.isGM) throw new Error("Only a GM can choose the material catalog.");
+    const previous = MaterialCatalogSourceService.chosen();
+    const active = await MaterialCatalogSourceService.setActive(catalog);
+    if (!install) return active;
+    try {
+      await this.install(active === MaterialCatalogSourceService.SOURCES.PHANTYR ? PACKS.PHANTYR : PACKS.MATERIALS, { onProgress });
+    } catch (error) {
+      if (previous !== active) {
+        await game.settings.set(MODULE_ID, SETTINGS.MATERIAL_CATALOG_SOURCE, previous);
+        Hooks.callAll(`${MODULE_ID}.materialCatalogSourceChanged`, MaterialCatalogSourceService.active());
+      }
+      throw error;
+    }
+    return active;
+  }
+
+  static #missingRequirement(id) {
+    if (id === PACKS.CULINARY && !CuratedContentService.itemCreatorCompatible()) return "Hammer — Culinary requires a compatible, active DnD 5e Item Creator.";
+    if (id === PACKS.EQUIPMENT && !CuratedEquipmentService.sourcePack()) return "SRD Equipment Crafting requires the D&D5e SRD 5.2 Equipment Compendium.";
+    return "";
+  }
+
+  static #requirements(card, materialsInstalled) {
+    if ([PACKS.MATERIALS, PACKS.PHANTYR].includes(card.id)) return { requirement: "", missingRequirement: "", installsMaterials: false };
+    return {
+      requirement: materialsInstalled ? "" : "Also installs Curated Items, the base materials this pack needs.",
+      missingRequirement: this.#missingRequirement(card.id),
+      installsMaterials: !materialsInstalled
+    };
   }
 
   static async installAll({ onProgress=null }={}) {
     const status = await this.statusCards();
     const installed = new Set(status.filter(row => row.installed).map(row => row.id));
     const ordered = [PACKS.MATERIALS, PACKS.CULINARY, PACKS.ALCHEMY, PACKS.EQUIPMENT];
+    if (MaterialCatalogSourceService.active() === MaterialCatalogSourceService.SOURCES.PHANTYR) {
+      if (installed.has(PACKS.PHANTYR)) return [];
+      return [{ id: PACKS.PHANTYR, result: await this.install(PACKS.PHANTYR, { onProgress }) }];
+    }
     const steps = ordered.filter(id => !installed.has(id));
     if (!steps.length) return [];
     const results = [];
     for (let index = 0; index < steps.length; index += 1) {
       const id = steps[index];
       const label = ({
-        [PACKS.MATERIALS]: "Hammer — Materials",
+        [PACKS.MATERIALS]: "Curated Items",
         [PACKS.CULINARY]: "Hammer — Culinary",
         [PACKS.ALCHEMY]: "Hammer — Alchemy & Inscription",
         [PACKS.EQUIPMENT]: "SRD Equipment Crafting"

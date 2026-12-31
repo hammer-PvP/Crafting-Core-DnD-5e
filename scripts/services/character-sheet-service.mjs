@@ -4,6 +4,7 @@ import { KnowledgeItemService } from "./knowledge-item-service.mjs";
 import { RecipeService } from "./recipe-service.mjs";
 import { ResultDialog } from "../ui/result-dialog.mjs";
 import { DowntimeService } from "./downtime-service.mjs";
+import { TidySheetService } from "./tidy-sheet-service.mjs";
 
 export class CharacterSheetService {
   static #selection = new Map();
@@ -12,6 +13,7 @@ export class CharacterSheetService {
   static #artisanSignatures = new Map();
   static #patched = false;
   static #collapsed = new Map();
+  static #recipeSearch = new Map();
   static #downtimeHourInputs = new Map();
 
   static patchDnd5eSheet() {
@@ -24,7 +26,7 @@ export class CharacterSheetService {
     Sheet.PARTS.crafting = {
       container: { classes: ["tab-body"], id: "tabs" },
       template: `modules/${MODULE_ID}/templates/character-crafting.hbs`,
-      scrollable: [""]
+      scrollable: ["", "[data-recipe-list]", ".cc-profession-detail"]
     };
     if (!Sheet.TABS.some(entry => entry.tab === "crafting")) {
       const effectsIndex = Sheet.TABS.findIndex(entry => entry.tab === "effects");
@@ -35,7 +37,67 @@ export class CharacterSheetService {
     return true;
   }
 
+  /** Tidy 5e Sheets keeps its own tab list, so the same template is registered there through its public API. */
+  static #registerTidyTab(api) {
+    api.registerCharacterTab(new api.models.HandlebarsTab({
+      title: "Crafting",
+      iconClass: "fa-solid fa-hammer",
+      tabId: TidySheetService.TAB_ID,
+      path: `modules/${MODULE_ID}/templates/character-crafting.hbs`,
+      tabContentsClasses: ["crafting-core-tidy"],
+      enabled: context => context?.actor?.type === "character" && !context.actor.limited,
+      getData: context => ({
+        tab: { id: "crafting", group: "primary", cssClass: "active" },
+        ...this.#prepareContext(context.actor, context.sheet)
+      }),
+      onRender: ({ app, tabContentsElement }) => {
+        const root = tabContentsElement;
+        const tab = root?.querySelector(".crafting-core-tab");
+        if (!tab) return;
+        // Tidy may put back the HTML of its previous render, so the typed values come from our own state.
+        this.#syncTransientInputs(app, root);
+        this.#activateListeners(app, root);
+        this.#animateTimedJob(app, root);
+        // Tidy blanks a named input that is not Actor data; these inputs belong to Crafting Core only.
+        tab.addEventListener("change", event => event.stopPropagation());
+      }
+    }));
+  }
+
+  static #syncTransientInputs(app, root) {
+    const key = app.id ?? (app.actor ?? app.document)?.id;
+    const search = root.querySelector("[data-recipe-search]");
+    if (search) search.value = this.#recipeSearch.get(key) ?? "";
+    const stateKey = this.#craftStateKey(key, this.#selection.get(key));
+    const selection = this.#ingredientSelections.get(stateKey) ?? {};
+    for (const input of root.querySelectorAll("input[data-cc-or-slot]")) {
+      const optionId = selection[input.dataset.ccOrSlot]?.optionId;
+      if (optionId && !input.disabled) input.checked = input.value === String(optionId);
+    }
+    for (const input of root.querySelectorAll("input[data-cc-pool-slot]")) {
+      const quantity = selection[input.dataset.ccPoolSlot]?.quantities?.[input.dataset.optionId];
+      if (quantity !== undefined) input.value = String(Math.min(Number(quantity) || 0, Number(input.max) || 0));
+    }
+    const hours = root.querySelector("input[data-cc-downtime-hours]");
+    const chosen = this.#downtimeHourInputs.get(CraftingService.project(app.actor ?? app.document)?.id);
+    if (hours && chosen) hours.value = String(Math.min(chosen, Number(hours.max) || 1));
+    const signature = this.#artisanSignatures.get(stateKey);
+    const text = root.querySelector("input[data-cc-artisan-signature]");
+    if (!signature || !text) return;
+    text.value = signature.text;
+    for (const input of root.querySelectorAll("input[data-cc-artisan-position]")) input.checked = input.value === signature.position;
+    const preview = root.querySelector("[data-cc-artisan-preview]");
+    const name = String(preview?.dataset.baseName ?? "Item");
+    if (preview) preview.textContent = !signature.text ? name : signature.position === "after" ? `${name} ${signature.text}` : `${signature.text} ${name}`;
+  }
+
   static installHooks() {
+    Hooks.once("tidy5e-sheet.ready", api => {
+      try { this.#registerTidyTab(api); }
+      catch (error) { return console.error(`${MODULE_ID} | The Crafting tab could not be added to Tidy 5e Sheets.`, error); }
+      TidySheetService.offerOnce().catch(error => console.error(`${MODULE_ID} | The Tidy 5e tab layouts could not be checked.`, error));
+    });
+
     Hooks.on("dnd5e.prepareSheetContext", (sheet, partId, context) => {
       if (partId !== "crafting") return;
       const actor = sheet.actor ?? sheet.document;
@@ -44,7 +106,7 @@ export class CharacterSheetService {
     });
 
     Hooks.on("renderApplicationV2", (app, element) => {
-      if (!this.#isCharacterSheet(app)) return;
+      if (!this.#isCharacterSheet(app) || this.#isTidySheet(app)) return;
       const root = element instanceof HTMLElement ? element : app.element;
       const tab = root?.querySelector('[data-tab="crafting"][data-group="primary"]');
       if (!tab) return;
@@ -63,10 +125,10 @@ export class CharacterSheetService {
     });
 
     Hooks.on(`${MODULE_ID}.downtimeChanged`, () => {
-      for (const app of Object.values(ui.windows ?? {})) if (this.#isCharacterSheet(app)) app.render({ force: true });
+      for (const app of this.#openSheets()) if (this.#isCharacterSheet(app)) app.render({ force: true });
     });
     Hooks.on(`${MODULE_ID}.recipesChanged`, () => {
-      for (const app of Object.values(ui.windows ?? {})) if (this.#isCharacterSheet(app)) app.render({ force: true });
+      for (const app of this.#openSheets()) if (this.#isCharacterSheet(app)) app.render({ force: true });
     });
   }
 
@@ -74,7 +136,7 @@ export class CharacterSheetService {
   static #renderOpenCharacterSheets(actor) {
     const actorId = String(actor?.id ?? "");
     if (!actorId) return;
-    for (const app of Object.values(ui.windows ?? {})) {
+    for (const app of this.#openSheets()) {
       if (!this.#isCharacterSheet(app)) continue;
       const sheetActor = app.actor ?? app.document;
       if (String(sheetActor?.id ?? "") !== actorId) continue;
@@ -162,6 +224,7 @@ export class CharacterSheetService {
       craftingCore: {
         recipes: list,
         selectedRecipe: prepared,
+        recipeSearch: this.#recipeSearch.get(sheet?.id ?? actor.id) ?? "",
         hasRecipes: list.length > 0,
         busy,
         activeProject,
@@ -179,7 +242,34 @@ export class CharacterSheetService {
     };
   }
 
+  static #bindRecipeSearch(app, root) {
+    const input = root.querySelector(".crafting-core-tab [data-recipe-search]");
+    if (!input) return;
+    const fold = value => String(value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+    const apply = () => {
+      const wanted = fold(input.value);
+      let visible = 0;
+      for (const button of root.querySelectorAll('.crafting-core-tab [data-action="select-recipe"]')) {
+        button.hidden = !fold(button.querySelector("strong")?.textContent).includes(wanted);
+        if (!button.hidden) visible += 1;
+      }
+      const empty = root.querySelector(".crafting-core-tab [data-recipe-no-match]");
+      if (empty) empty.hidden = visible > 0;
+    };
+    apply();
+    if (input.dataset.ccBound) return;
+    input.dataset.ccBound = "true";
+    input.addEventListener("input", () => {
+      this.#recipeSearch.set(app.id ?? (app.actor ?? app.document)?.id, input.value);
+      apply();
+    });
+    // The sheet saves on change; a search is not Actor data.
+    input.addEventListener("change", event => event.stopPropagation());
+    input.addEventListener("keydown", event => { if (event.key === "Enter") event.preventDefault(); });
+  }
+
   static #activateListeners(app, root) {
+    this.#bindRecipeSearch(app, root);
     root.querySelectorAll('.crafting-core-tab [data-action="select-recipe"][data-recipe-id]').forEach(button => {
       if (button.dataset.ccBound) return;
       button.dataset.ccBound = "true";
@@ -610,6 +700,15 @@ export class CharacterSheetService {
       if (progress < 100) requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
+  }
+
+  static #isTidySheet(app) {
+    return Boolean(app?.options?.classes?.includes?.("tidy5e-sheet"));
+  }
+
+  static #openSheets() {
+    const tidy = [...(foundry.applications.instances?.values?.() ?? [])].filter(app => this.#isTidySheet(app));
+    return new Set([...Object.values(ui.windows ?? {}), ...tidy]);
   }
 
   static #isCharacterSheet(app) {

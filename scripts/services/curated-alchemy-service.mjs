@@ -10,6 +10,7 @@ import {
 } from "../data/curated-alchemy-catalog.mjs";
 import { CompendiumService } from "./compendium-service.mjs";
 import { KnowledgeItemService } from "./knowledge-item-service.mjs";
+import { MaterialCatalogSourceService } from "./material-catalog-source-service.mjs";
 import { MaterialCatalogService } from "./material-catalog-service.mjs";
 import { RecipeService } from "./recipe-service.mjs";
 import { ProductSourceService } from "./product-source-service.mjs";
@@ -163,7 +164,6 @@ export class CuratedAlchemyService {
   static productsPack() { return CompendiumService.findWorldPack(this.PRODUCTS_PACK_NAME); }
   static async ensureProductsPack() {
     const pack = await CompendiumService.ensureWorldItemPack({ name: this.PRODUCTS_PACK_NAME, label: this.PRODUCTS_PACK_LABEL });
-    await CompendiumService.ensurePackFolders(pack, this.#productFolders());
     return pack;
   }
   static openProductsPack() {
@@ -575,7 +575,9 @@ export class CuratedAlchemyService {
     const wasLocked = Boolean(pack.locked);
     if (wasLocked) await pack.configure({ locked: false });
     try {
-      const folders = await CompendiumService.ensurePackFolders(pack, this.#productFolders());
+      const folders = await CompendiumService.ensurePackFolders(pack, this.#productFolders(), {
+        only: CURATED_ALCHEMY_PRODUCTS.filter(entry => !state.suppressedProducts.includes(entry.productId)).map(entry => entry.folderKey)
+      });
       let docs = await pack.getDocuments();
       const byId = new Map(docs.map(item => [String(item.getFlag(MODULE_ID, FLAGS.PRODUCT_ID) ?? ""), item]).filter(([id]) => id));
       const suppressed = new Set(state.suppressedProducts);
@@ -713,7 +715,9 @@ export class CuratedAlchemyService {
     const wasLocked = Boolean(pack.locked);
     if (wasLocked) await pack.configure({ locked: false });
     try {
-      const folders = await CompendiumService.ensurePackFolders(pack, this.#knowledgeFolders());
+      const folders = await CompendiumService.ensurePackFolders(pack, this.#knowledgeFolders(), {
+        only: CURATED_ALCHEMY_RECIPES.filter(entry => !state.suppressedRecipes.includes(entry.recipeId) && productDocs.has(entry.productId)).map(entry => this.#knowledgeFolderKey(entry))
+      });
       let docs = await pack.getDocuments();
       const byRecipeId = new Map(docs.map(item => [String(item.getFlag(MODULE_ID, FLAGS.KNOWLEDGE_RECIPE_ID) ?? ""), item]).filter(([id]) => id));
       const suppressed = new Set(state.suppressedRecipes);
@@ -742,6 +746,10 @@ export class CuratedAlchemyService {
           continue;
         }
         const existing = byRecipeId.get(entry.recipeId) ?? null;
+        if (await KnowledgeItemService.keepCustomized(existing, CURATED_ALCHEMY_VERSION)) {
+          report(entry);
+          continue;
+        }
         if (existing) recipe.publication = {
           uuid: existing.uuid,
           pack: pack.collection,
@@ -815,6 +823,7 @@ export class CuratedAlchemyService {
 
   static async restoreAll({ onProgress=null }={}) {
     if (!game.user?.isGM) throw new Error("Only a GM can restore Curated Alchemy & Inscription content.");
+    MaterialCatalogSourceService.assertPackAllowed("hammer-alchemy-inscription");
     const state = this.state();
     state.enabled = true;
     state.suppressedProducts = [];

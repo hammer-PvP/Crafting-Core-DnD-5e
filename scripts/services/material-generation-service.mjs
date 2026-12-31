@@ -1,4 +1,6 @@
 import { FLAGS, MODULE_ID } from "../constants.mjs";
+import { PHANTYR_PACK_ID } from "../data/phantyr-catalog.mjs";
+import { MaterialCatalogSourceService } from "./material-catalog-source-service.mjs";
 import { MaterialCatalogService } from "./material-catalog-service.mjs";
 
 /**
@@ -105,8 +107,8 @@ export class MaterialGenerationService {
   }
 
   static async options() {
-    const entries = await MaterialCatalogService.installedEntries();
-    const creatureNatures = [...new Set(entries.filter(e => e.family === "creature").map(e => e.nature).filter(Boolean))]
+    const entries = MaterialCatalogSourceService.filterEntries(await MaterialCatalogService.installedEntries());
+    const creatureNatures = [...new Set(entries.filter(e => e.family === "creature").flatMap(e => this.#manualNatures(e)).filter(Boolean))]
       .sort((a, b) => this.title(a).localeCompare(this.title(b), game.i18n.lang));
     const biomes = [...new Set(entries.filter(e => e.family === "gathering" && !(e.tags ?? []).includes("game-hunt")).flatMap(e => e.biomes ?? []).filter(Boolean))]
       .sort((a, b) => this.title(a).localeCompare(this.title(b), game.i18n.lang));
@@ -150,7 +152,7 @@ export class MaterialGenerationService {
 
   static async generateCreature({ natures=[], nature="", profileKeys=[], profileId="general", sources=1, essenceAffinities=[] }={}) {
     if (!game.user?.isGM) throw new Error("Only a GM can generate Crafting Core materials.");
-    const allEntries = await MaterialCatalogService.installedEntries();
+    const allEntries = MaterialCatalogSourceService.filterEntries(await MaterialCatalogService.installedEntries());
     const selectedNatures = [...new Set(this.#array(natures).concat(nature ? [nature] : []).map(value => String(value).toLowerCase()).filter(Boolean))];
     if (!selectedNatures.length) throw new Error("Select at least one Creature Type.");
 
@@ -174,7 +176,7 @@ export class MaterialGenerationService {
     for (let sourceIndex = 0; sourceIndex < count; sourceIndex++) {
       const combo = combinations[Math.floor(Math.random() * combinations.length)] ?? combinations[0];
       const eligible = creatureEntries
-        .filter(entry => entry.nature === combo.nature)
+        .filter(entry => this.#manualNatures(entry).includes(combo.nature))
         .filter(entry => this.#matchesProfile(entry, combo.profile));
       const byRarity = Object.fromEntries(MaterialCatalogService.RARITIES.map(rarity => [rarity, eligible.filter(entry => entry.rarity === rarity)]));
       const used = new Set();
@@ -227,7 +229,8 @@ export class MaterialGenerationService {
     if (!game.user?.isGM) throw new Error("Only a GM can generate Crafting Core materials.");
     if (!profile?.sourceUuid) throw new Error("A valid Harvest Profile is required.");
 
-    const entries = await MaterialCatalogService.installedEntries();
+    // A profile only ever yields materials of the catalog it was scanned with.
+    const entries = MaterialCatalogSourceService.filterSelectable(await MaterialCatalogService.installedEntries(), profile.catalogSource);
     const materials = new Map(entries.map(entry => [entry.id, entry]));
     const essences = new Map(entries.filter(entry => entry.family === "essence").map(entry => [String(entry.nature), entry]));
     const automatic = (profile.slots ?? []).slice(0, 4).filter(row => (row?.materialIds?.length ?? 0) > 0 || row?.materialId);
@@ -318,7 +321,7 @@ export class MaterialGenerationService {
     if (!selectedResources.length) throw new Error("Select at least one Resource Category.");
     if (!selectedAbundances.length) selectedAbundances.push("normal");
 
-    const allEntries = (await MaterialCatalogService.installedEntries()).filter(entry => entry.family === "gathering" && !(entry.tags ?? []).includes("game-hunt"));
+    const allEntries = MaterialCatalogSourceService.filterEntries(await MaterialCatalogService.installedEntries()).filter(entry => entry.family === "gathering" && !(entry.tags ?? []).includes("game-hunt"));
     const eligible = allEntries.filter(entry => (entry.biomes ?? []).some(row => selectedBiomes.includes(String(row))) && selectedResources.includes(String(entry.category)));
     if (!eligible.length) throw new Error("No gathering materials are configured for the selected Biomes and Resources.");
 
@@ -383,7 +386,7 @@ export class MaterialGenerationService {
     if (!selectedBiomes.length) throw new Error("Select at least one Game Hunt Biome.");
     if (!selectedAbundances.length) selectedAbundances.push("normal");
 
-    const allEntries = (await MaterialCatalogService.installedEntries()).filter(entry => entry.family === "gathering" && (entry.tags ?? []).includes("game-hunt"));
+    const allEntries = MaterialCatalogSourceService.filterEntries(await MaterialCatalogService.installedEntries()).filter(entry => entry.family === "gathering" && (entry.tags ?? []).includes("game-hunt"));
     const entries = allEntries.filter(entry => (entry.biomes ?? []).some(row => selectedBiomes.includes(String(row))));
     if (!entries.length) throw new Error("No Game Hunt animals are configured for the selected Biomes.");
 
@@ -639,6 +642,13 @@ export class MaterialGenerationService {
     const index = biomes.indexOf(String(chosenBiome));
     if (index < 0) return 0;
     return this.BIOME_PRIORITY_WEIGHTS[index] ?? this.BIOME_PRIORITY_WEIGHTS.at(-1) ?? 0.30;
+  }
+
+  /** Creature types a manual harvest may use this entry for. PHANTYR species and conditional materials need a scanned Actor. */
+  static #manualNatures(entry) {
+    if (entry.contentPackId !== PHANTYR_PACK_ID) return [entry.nature];
+    const { names=[], types=[], condition="" } = entry.sourceRules ?? {};
+    return names.length || condition ? [] : types;
   }
 
   static #matchesProfile(entry, profile) {

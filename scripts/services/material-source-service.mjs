@@ -69,7 +69,8 @@ export class MaterialSourceService {
       .map(entry => [String(entry.nature ?? "").toLowerCase(), entry.id]));
 
     const reverse = new Map();
-    const profiles = HarvestProfileService.list();
+    // Every catalog: material ids never overlap, and a scan in one must not clear the other's sources.
+    const profiles = HarvestProfileService.list({ catalogSource: null });
     let profilesUsed = 0;
 
     let profileIndex = 0;

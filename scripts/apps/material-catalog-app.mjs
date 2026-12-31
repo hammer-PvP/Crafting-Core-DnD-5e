@@ -6,8 +6,9 @@ import { CuratedEquipmentService } from "../services/curated-equipment-service.m
 import { ProductSourceService } from "../services/product-source-service.mjs";
 import { MaterialEditorApp } from "./material-editor-app.mjs";
 import { OperationProgressApp } from "../ui/operation-progress.mjs";
+import { MaterialCatalogSourceService } from "../services/material-catalog-source-service.mjs";
+import { CraftingCoreSettingsApp } from "./crafting-core-settings-app.mjs";
 import { ContentPackService } from "../services/content-pack-service.mjs";
-import { InventoryResyncService } from "../services/inventory-resync-service.mjs";
 import { CatalogAuditService } from "../services/catalog-audit-service.mjs";
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
@@ -27,6 +28,12 @@ export class MaterialCatalogApp extends HandlebarsApplicationMixin(ApplicationV2
   };
 
   filters = { search: "", family: "all", nature: "all", rarity: "all" };
+  static open() {
+    const app = foundry.applications.instances?.get?.(this.DEFAULT_OPTIONS.id) ?? new this();
+    app.render({ force: true });
+    return app;
+  }
+
   catalogView = "materials";
   contextCache = new Map();
 
@@ -36,22 +43,20 @@ export class MaterialCatalogApp extends HandlebarsApplicationMixin(ApplicationV2
     if (!specific) {
       specific = this.catalogView === "materials"
         ? await this.#materialsContext()
-        : this.catalogView === "products"
-          ? await this.#productsContext()
-          : await this.#contentPacksContext();
+        : await this.#productsContext();
       this.contextCache.set(cacheKey, specific);
     }
     return {
       ...specific,
       catalogView: this.catalogView,
       isMaterials: this.catalogView === "materials",
-      isProducts: this.catalogView === "products",
-      isContentPacks: this.catalogView === "packs"
+      isProducts: this.catalogView === "products"
     };
   }
 
   async #materialsContext() {
     const entries = await MaterialCatalogService.installedEntries();
+    const selectable = new Set(MaterialCatalogSourceService.filterSelectable(entries).map(entry => entry.id));
     const materialPack = MaterialCatalogService.pack();
     const summary = {
       exists: Boolean(materialPack),
@@ -65,7 +70,7 @@ export class MaterialCatalogApp extends HandlebarsApplicationMixin(ApplicationV2
       const row = { ...entry, selectedIcon: entry.img };
       row.searchText = this.#searchText(entry);
       row.rarityLabel = MaterialCatalogService.rarityLabel(row.rarity);
-      row.sourceLabel = row.managed ? "Content Pack" : "World";
+      row.sourceLabel = !selectable.has(entry.id) ? "Not used: other catalog" : row.managed || row.contentPackId ? "Content Pack" : "World";
       return row;
     });
     const natures = [...new Set(entries.map(entry => entry.nature).filter(Boolean))].sort((a,b) => a.localeCompare(b, game.i18n.lang));
@@ -121,18 +126,6 @@ export class MaterialCatalogApp extends HandlebarsApplicationMixin(ApplicationV2
     };
   }
 
-  async #contentPacksContext() {
-    const packs = await ContentPackService.statusCards();
-    return {
-      contentPacks: packs,
-      installedPackCount: packs.filter(row => row.installed).length,
-      totalPackCount: packs.length,
-      allPacksInstalled: packs.every(row => row.installed),
-      itemCreatorCompatible: CuratedContentService.itemCreatorCompatible(),
-      equipmentSourceAvailable: Boolean(CuratedEquipmentService.sourcePack())
-    };
-  }
-
   _onRender() {
     const root = this.element;
     root.querySelectorAll('[data-action="catalog-tab"]').forEach(button => button.addEventListener("click", event => {
@@ -141,9 +134,12 @@ export class MaterialCatalogApp extends HandlebarsApplicationMixin(ApplicationV2
       this.render({ force: true });
     }));
     root.querySelector('[data-action="validate-catalog"]')?.addEventListener("click", event => this.#validateCatalog(event));
-    root.querySelectorAll('[data-action="install-content-pack"]').forEach(button => button.addEventListener("click", event => this.#installContentPack(event)));
-    root.querySelector('[data-action="sync-culinary-dietary"]')?.addEventListener("click", event => this.#syncCulinaryDietary(event));
-    root.querySelector('[data-action="install-all-content"]')?.addEventListener("click", event => this.#installAllContent(event));
+    root.querySelectorAll('[data-action="open-world-setup"]').forEach(button => button.addEventListener("click", event => {
+      event.preventDefault();
+      CraftingCoreSettingsApp.open("materials");
+    }));
+    this._ccCatalogHook ??= Hooks.on(`${MODULE_ID}.materialCatalogSourceChanged`, () => { this.#invalidate(); this.render(); });
+    this._ccMaterialsHook ??= Hooks.on(`${MODULE_ID}.materialsChanged`, () => { this.#invalidate(); this.render(); });
 
     root.querySelector('[data-action="create-material"]')?.addEventListener("click", event => this.#createMaterial(event));
     root.querySelector('[data-action="create-product"]')?.addEventListener("click", event => this.#createProduct(event));
@@ -198,7 +194,6 @@ export class MaterialCatalogApp extends HandlebarsApplicationMixin(ApplicationV2
       '[data-action="sync-materials"]',
       '[data-action="reset-curated-defaults"]',
       '[data-action="restore-curated-culinary"]',
-      '[data-action="sync-culinary-dietary"]',
       '[data-action="restore-curated-alchemy"]',
       '[data-action="restore-curated-equipment"]',
       '[data-action="sync-product-sources"]'
@@ -207,6 +202,10 @@ export class MaterialCatalogApp extends HandlebarsApplicationMixin(ApplicationV2
   }
 
   async close(options={}) {
+    if (this._ccCatalogHook) Hooks.off(`${MODULE_ID}.materialCatalogSourceChanged`, this._ccCatalogHook);
+    this._ccCatalogHook = null;
+    if (this._ccMaterialsHook) Hooks.off(`${MODULE_ID}.materialsChanged`, this._ccMaterialsHook);
+    this._ccMaterialsHook = null;
     if (this._ccMaterialSavedHook) Hooks.off(`${MODULE_ID}.materialEditorSaved`, this._ccMaterialSavedHook);
     this._ccMaterialSavedHook = null;
     return super.close(options);
@@ -564,106 +563,6 @@ export class MaterialCatalogApp extends HandlebarsApplicationMixin(ApplicationV2
     if (!id || !pack) return;
     const item = await pack.getDocument(id);
     item?.sheet?.render?.({ force: true });
-  }
-
-  async #syncCulinaryDietary(event) {
-    event.preventDefault();
-    if (OperationProgressApp.busy) return;
-    const confirmed = await foundry.applications.api.DialogV2.confirm({
-      window: { title: "Update Culinary Nutrition & Hydration" },
-      content: "<p>Update <strong>Hydrating</strong> and <strong>Nutritious</strong> properties on the installed Hammer — Culinary Products and their managed copies in Actor inventories, World Items, and unlinked Tokens?</p><p>Existing Recipes, consumed resources, effects, item names and GM-written description text will be preserved. Distilled alcoholic drinks will receive neither property; fermented alcoholic drinks may be nutritious but never hydrating.</p><p>This operation only updates existing items. It does not restore intentionally deleted Products or install missing packs.</p>",
-      yes: { label: "Update Culinary Items", icon: "fa-solid fa-droplet" },
-      no: { label: "Cancel" }
-    });
-    if (!confirmed) return;
-    this.#setMaintenanceButtonsDisabled(true);
-    try {
-      const result = await OperationProgressApp.run({
-        title: "Crafting Core — Culinary Nutrition & Hydration",
-        initial: { phase: "Preparing Culinary Items", label: "Checking managed Products…" },
-        task: async report => {
-          const products = await CuratedContentService.syncDietaryProducts({ onProgress: report });
-          const inventory = await InventoryResyncService.sync({ dietaryOnly: true, onProgress: report });
-          return { products, inventory };
-        },
-        summarize: ({ products, inventory }) => ({
-          message: "Culinary Nutrition & Hydration synchronized.",
-          summary: [
-            { label: "Products Updated", value: products.updated },
-            { label: "Inventory Copies Updated", value: inventory.updated },
-            { label: "Dietary Properties", value: (products.properties ?? 0) + (inventory.dietaryProperties ?? 0) },
-            { label: "Descriptions", value: (products.descriptions ?? 0) + (inventory.dietaryDescriptions ?? 0) },
-            { label: "Suppressed / Not Installed", value: products.skipped }
-          ]
-        })
-      });
-      if (result) { this.#invalidate(); this.render({ force: true }); }
-    } catch (error) {
-      console.error(`${MODULE_ID} | Culinary dietary sync failed.`, error);
-      ui.notifications.error(error.message ?? "Culinary dietary sync failed.");
-    } finally {
-      this.#setMaintenanceButtonsDisabled(false);
-    }
-  }
-
-  async #installContentPack(event) {
-    event.preventDefault();
-    const packId = String(event.currentTarget?.dataset?.packId ?? "");
-    const title = String(event.currentTarget?.dataset?.packTitle ?? "Content Pack");
-    if (!packId || OperationProgressApp.busy) return;
-    const confirmed = await foundry.applications.api.DialogV2.confirm({
-      window: { title: `${title} — ${event.currentTarget?.dataset?.installed === "true" ? "Restore Defaults" : "Install"}` },
-      content: `<p>${event.currentTarget?.dataset?.installed === "true" ? "Restore the managed defaults for" : "Install"} <strong>${title}</strong>?</p><p>World-owned content, learned Character Recipes and active Projects are not removed by this operation.</p>`,
-      yes: { label: event.currentTarget?.dataset?.installed === "true" ? "Restore Defaults" : "Install", icon: `fa-solid ${event.currentTarget?.dataset?.installed === "true" ? "fa-rotate-left" : "fa-download"}` },
-      no: { label: "Cancel" }
-    });
-    if (!confirmed) return;
-    try {
-      await OperationProgressApp.run({
-        title: `Crafting Core — ${title}`,
-        initial: { phase: "Preparing Content Pack", label: title, current: 0, total: 1, overallCurrent: 0, overallTotal: 1 },
-        task: report => ContentPackService.install(packId, { onProgress: report }),
-        summarize: () => ({ message: `${title} is ready.`, summary: [] })
-      });
-      this.#invalidate();
-      this.render({ force: true });
-    } catch (error) {
-      console.error(`${MODULE_ID} | Content Pack installation failed.`, error);
-      ui.notifications.error(error.message ?? `Crafting Core could not install ${title}.`);
-    }
-  }
-
-  async #installAllContent(event) {
-    event.preventDefault();
-    if (OperationProgressApp.busy) return;
-    const confirmed = await foundry.applications.api.DialogV2.confirm({
-      window: { title: "Install Crafting Core Content" },
-      content: "<p>Install all currently missing Crafting Core content packs?</p><p>Missing packs are installed in dependency order: Materials first, then Culinary, Alchemy &amp; Inscription, and SRD Equipment Crafting. The Creature Scanner remains a separate GM action after installation.</p>",
-      yes: { label: "Install All", icon: "fa-solid fa-download" },
-      no: { label: "Cancel" }
-    });
-    if (!confirmed) return;
-    try {
-      const result = await OperationProgressApp.run({
-        title: "Crafting Core — Install All Content",
-        initial: { phase: "Preparing Content", label: "Resolving installed dependencies…", current: 0, total: 4, overallCurrent: 0, overallTotal: 4 },
-        task: report => ContentPackService.installAll({ onProgress: report }),
-        summarize: rows => ({
-          message: "Content installation complete.",
-          summary: [
-            { label: "Installed", value: rows.filter(row => !row.skipped).length },
-            { label: "Skipped", value: rows.filter(row => row.skipped).length },
-            { label: "Next", value: "Run Creature Scanner if you want Harvest links" }
-          ]
-        })
-      });
-      if (!result) return;
-      this.#invalidate();
-      this.render({ force: true });
-    } catch (error) {
-      console.error(`${MODULE_ID} | Install All failed.`, error);
-      ui.notifications.error(error.message ?? "Crafting Core could not install all content packs.");
-    }
   }
 
   async #validateCatalog(event) {

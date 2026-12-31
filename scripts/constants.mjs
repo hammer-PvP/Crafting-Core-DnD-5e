@@ -1,14 +1,20 @@
 export const MODULE_ID = "dnd5e-crafting-core";
 export const MODULE_TITLE = "Crafting Core (DnD 5e)";
-export const MODULE_VERSION = "0.7.3";
+export const MODULE_VERSION = "0.8.0";
 
 export const SETTINGS = Object.freeze({
   RECIPES: "recipes",
+  RECIPES_BACKUP: "recipesBackup",
+  WORLD_RECORD: "worldRecord",
+  TIDY_TAB_OFFERED: "tidyTabOffered",
   KNOWLEDGE_INDEX: "knowledgeIndex",
   MATERIAL_ECONOMY: "materialEconomy",
   MATERIAL_OVERRIDES: "materialOverrides",
+  MATERIAL_CATALOG_SOURCE: "materialCatalogSource",
   HARVEST_PROFILES: "harvestProfiles",
   SCANNER_SOURCES: "scannerSources",
+  HARVEST_PROFILES_BACKUP: "harvestProfilesBackup",
+  CREATURE_SCAN_STATE: "creatureScanState",
   GEAR_NORMALIZATION: "gearNormalization",
   CURATED_CONTENT_STATE: "curatedContentState",
   CURATED_ALCHEMY_STATE: "curatedAlchemyState",
@@ -86,7 +92,9 @@ export const FLAGS = Object.freeze({
   ARTISAN_SIGNATURE_POSITION: "artisanSignaturePosition",
   ARTISAN_BASE_NAME: "artisanBaseName",
   CONTENT_PACK_ID: "contentPackId",
-  CONTENT_ORIGIN: "contentOrigin"
+  CONTENT_ORIGIN: "contentOrigin",
+  PACK_CUSTOMIZED: "packCustomized",
+  PRODUCT_COPY_FINGERPRINT: "productCopyFingerprint"
 });
 
 export const DEFAULT_MATERIAL_ICON = "icons/containers/bags/coinpouch-simple-leather-silver-brown.webp";

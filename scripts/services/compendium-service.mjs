@@ -93,13 +93,39 @@ export class CompendiumService {
     return root;
   }
 
+  /** Delete folders Crafting Core created that hold no Item and no other folder. GM folders stay. */
+  static async removeEmptyFolders(pack) {
+    if (!game.user.isGM) throw new Error("Only a GM can organize Crafting Core Compendiums.");
+    const idOf = value => String(value?.id ?? value ?? "");
+    const used = new Set([...await pack.getIndex({ fields: ["folder"] })].map(row => idOf(row.folder)));
+    const folders = [...(pack.folders?.contents ?? [])];
+    const doomed = new Set();
+    for (let changed = true; changed;) {
+      changed = false;
+      for (const folder of folders) {
+        if (doomed.has(folder.id) || used.has(folder.id) || !folder.getFlag(MODULE_ID, this.DEFAULTS_FLAG)) continue;
+        if (folders.some(child => idOf(child.folder) === folder.id && !doomed.has(child.id))) continue;
+        doomed.add(folder.id);
+        changed = true;
+      }
+    }
+    if (!doomed.size) return 0;
+    const FolderClass = globalThis.Folder?.implementation ?? globalThis.Folder;
+    const wasLocked = Boolean(pack.locked);
+    if (wasLocked) await pack.configure({ locked: false });
+    try { await FolderClass.deleteDocuments([...doomed], { pack: pack.collection }); }
+    finally { if (wasLocked) await pack.configure({ locked: true }); }
+    return doomed.size;
+  }
+
   /**
    * Ensure nested folders inside a Compendium pack.
    * @param {CompendiumCollection} pack
    * @param {Array<{key:string,name:string,parent?:string|null}>} definitions
+   * @param {{only?:string[]|null}} options `only` limits creation to these keys and their parents.
    * @returns {Promise<Map<string, Folder>>}
    */
-  static async ensurePackFolders(pack, definitions=[]) {
+  static async ensurePackFolders(pack, definitions=[], { only=null }={}) {
     if (!game.user.isGM) throw new Error("Only a GM can organize Crafting Core Compendiums.");
     const FolderClass = globalThis.Folder?.implementation ?? globalThis.Folder;
     if (!FolderClass?.createDocuments) throw new Error("Foundry's Compendium Folder API is unavailable.");
@@ -109,7 +135,11 @@ export class CompendiumService {
     try {
       const result = new Map();
       const existing = () => pack.folders?.contents ?? [];
+      const parents = new Map(definitions.map(def => [def.key, def.parent]));
+      const wanted = only ? new Set() : null;
+      for (let key of only ?? []) for (; key && !wanted.has(key); key = parents.get(key)) wanted.add(key);
       for (const def of definitions) {
+        if (wanted && !wanted.has(def.key)) continue;
         const parent = def.parent ? result.get(def.parent) : null;
         const found = existing().find(folder => folder.name === def.name
           && String(folder.folder?.id ?? folder.folder ?? "") === String(parent?.id ?? ""));

@@ -11,6 +11,11 @@ import { CompendiumService } from "./compendium-service.mjs";
 import { MaterialOriginService } from "./material-origin-service.mjs";
 import { primaryRarity, rarityArray, rarityValues } from "../utils/dnd5e-data.mjs";
 
+const CURATED_FOLDER = "Curated Items";
+const OWN_FOLDER = "My Materials";
+/** Crafting Core's Compendiums sit inside a sidebar folder, which uses one of Foundry's four levels. */
+const MAX_FOLDER_LEVELS = 3;
+
 export class MaterialCatalogService {
   static PACK_NAME = "crafting-core-materials";
   static PACK_LABEL = "Crafting Core — Materials";
@@ -186,6 +191,7 @@ export class MaterialCatalogService {
         packUuid: item.uuid,
         managed: true,
         source: "builtin",
+        contentPackId: String(item.getFlag(MODULE_ID, FLAGS.CONTENT_PACK_ID) ?? ""),
         creatureSources: MaterialOriginService.normalizeCreatureSources(item.getFlag(MODULE_ID, FLAGS.MATERIAL_CREATURE_SOURCES) ?? [])
       }));
     }
@@ -314,30 +320,115 @@ export class MaterialCatalogService {
 
   static async ensurePack() {
     const pack = await CompendiumService.ensureWorldItemPack({ name: this.PACK_NAME, label: this.PACK_LABEL });
-    await CompendiumService.ensurePackFolders(pack, this.#folderDefinitions());
     return pack;
   }
 
+  static #folderKeys(materials) {
+    return [...new Set(materials.flatMap(material => [`${material.family}:${material.category}`, material.family]))];
+  }
+
+  /** Worlds from v0.7.3 and older keep these four folders at the top until the GM organizes them. */
+  static #legacyRoots(pack=this.pack()) {
+    const names = new Set(["Creature Harvest", "Essences", "Gathering", "Profession & Trade"]);
+    return (pack?.folders?.contents ?? []).filter(folder => !folder.folder && names.has(folder.name)
+      && folder.getFlag(MODULE_ID, CompendiumService.DEFAULTS_FLAG));
+  }
+
+  static usesLegacyFolders() { return this.#legacyRoots().length > 0; }
+
   static #folderDefinitions() {
-    const defs = [
-      { key: "creature", name: "Creature Harvest" },
-      { key: "essence", name: "Essences" },
-      { key: "gathering", name: "Gathering" },
-      { key: "profession", name: "Profession & Trade" }
+    const legacy = this.usesLegacyFolders();
+    const parent = legacy ? null : "curated";
+    const defs = legacy ? [] : [
+      { key: "curated", name: CURATED_FOLDER },
+      { key: "mine", name: OWN_FOLDER }
     ];
+    defs.push(
+      { key: "creature", name: "Creature Harvest", parent },
+      { key: "essence", name: "Essences", parent },
+      { key: "gathering", name: "Gathering", parent },
+      { key: "profession", name: "Profession & Trade", parent }
+    );
     const creatureTypes = [...new Set(DEFAULT_MATERIALS.filter(m => m.family === "creature").map(m => m.nature))].sort();
     for (const nature of creatureTypes) defs.push({ key: `creature:${nature}`, name: this.#title(nature), parent: "creature" });
     for (const [key, name] of [["flora","Flora"],["roots","Roots"],["fungi","Fungi"],["wood","Wood & Resin"],["forage","Wild Foraging"],["mineral","Minerals & Geological"]]) {
       defs.push({ key: `gathering:${key}`, name, parent: "gathering" });
     }
-    defs.push({ key: "gathering:game", name: "Game Hunt", parent: "gathering" });
+    // Compendium folders only nest three deep here, so the new layout has no Game Hunt level.
+    if (legacy) defs.push({ key: "gathering:game", name: "Game Hunt", parent: "gathering" });
     for (const [key, name] of [["game-small","Small Game"],["game-medium","Medium Game"],["game-large","Large Game"]]) {
-      defs.push({ key: `gathering:${key}`, name, parent: "gathering:game" });
+      defs.push({ key: `gathering:${key}`, name, parent: legacy ? "gathering:game" : "gathering" });
     }
     for (const [key, name] of [["cultivated","Cultivated & Domestic"],["food","Food & Cooking"],["metalworking","Metalworking"],["leatherworking","Leatherworking"],["alchemy","Alchemy"],["gemcutting","Gemcutting & Crystals"],["general","General Materials"]]) {
       defs.push({ key: `profession:${key}`, name, parent: "profession" });
     }
     return defs;
+  }
+
+  /** Folder of a material the GM made: with the others in an old World, in its own folder otherwise. */
+  static async #ownFolder(pack, material, current=null) {
+    const legacy = this.usesLegacyFolders();
+    if (!legacy && current) return current;
+    const keys = legacy ? this.#folderKeys([material]) : ["mine"];
+    const folders = await CompendiumService.ensurePackFolders(pack, this.#folderDefinitions(), { only: keys });
+    return keys.map(key => folders.get(key)).find(Boolean) ?? null;
+  }
+
+  static #isOwn(item) {
+    return Boolean(item.getFlag(MODULE_ID, FLAGS.MATERIAL)) && !item.getFlag(MODULE_ID, FLAGS.MATERIAL_MANAGED)
+      && !item.getFlag(MODULE_ID, FLAGS.CONTENT_PACK_ID);
+  }
+
+  /**
+   * Put the Curated Items folders under one folder and GM-made materials in theirs.
+   * Items stay in the same Compendium with the same UUID, so recipes keep pointing at them.
+   */
+  static async organizeFolders() {
+    if (!game.user?.isGM) throw new Error("Only a GM can organize Crafting Core materials.");
+    const pack = this.pack();
+    if (!pack) return { folders: 0, items: 0 };
+    const all = () => pack.folders?.contents ?? [];
+    const parentId = folder => String(folder.folder?.id ?? folder.folder ?? "");
+    const isDefault = folder => Boolean(folder?.getFlag(MODULE_ID, CompendiumService.DEFAULTS_FLAG));
+    const roots = this.#legacyRoots(pack);
+    const hunt = all().find(folder => folder.name === "Game Hunt" && isDefault(folder) && roots.some(root => root.id === parentId(folder)));
+    const huntChildren = hunt ? all().filter(folder => parentId(folder) === hunt.id) : [];
+
+    // Check the limit before the first write: folders the GM nested may not fit one level lower.
+    const height = folder => 1 + Math.max(0, ...all().filter(child => parentId(child) === folder.id && child !== hunt).map(height));
+    const tooDeep = roots.find(root => 1 + height(root) > MAX_FOLDER_LEVELS)
+      ?? huntChildren.find(folder => 2 + height(folder) > MAX_FOLDER_LEVELS);
+    if (tooDeep) throw new Error(`The folder "${tooDeep.name}" holds folders too deep to move. Move the ones you created to the top and try again. Nothing was changed.`);
+
+    // A folder the GM created or chose for a material is respected.
+    const own = (await pack.getDocuments()).filter(item => {
+      if (!this.#isOwn(item)) return false;
+      const folder = all().find(row => row.id === String(item.folder?.id ?? item.folder ?? ""));
+      return !folder || (isDefault(folder) && folder.name !== OWN_FOLDER);
+    });
+    const wasLocked = Boolean(pack.locked);
+    if (wasLocked) await pack.configure({ locked: false });
+    try {
+      const FolderClass = globalThis.Folder?.implementation ?? globalThis.Folder;
+      const ItemClass = CONFIG.Item.documentClass ?? Item.implementation ?? Item;
+      if (own.length) {
+        const target = (await CompendiumService.ensurePackFolders(pack, [{ key: "mine", name: OWN_FOLDER }])).get("mine");
+        await ItemClass.updateDocuments(own.map(item => ({ _id: item.id, folder: target.id })), { pack: pack.collection });
+      }
+      if (huntChildren.length) {
+        await FolderClass.updateDocuments(huntChildren.map(folder => ({ _id: folder.id, folder: parentId(hunt) })), { pack: pack.collection });
+      }
+      if (hunt && !(await pack.getDocuments()).some(item => item.folder?.id === hunt.id)) {
+        await FolderClass.deleteDocuments([hunt.id], { pack: pack.collection });
+      }
+      if (roots.length) {
+        const target = (await CompendiumService.ensurePackFolders(pack, [{ key: "curated", name: CURATED_FOLDER }])).get("curated");
+        await FolderClass.updateDocuments(roots.map(folder => ({ _id: folder.id, folder: target.id })), { pack: pack.collection });
+      }
+    } finally {
+      if (wasLocked) await pack.configure({ locked: true });
+    }
+    return { folders: roots.length, items: own.length };
   }
 
   static async sync({ onProgress=null, includeAlchemy=null }={}) {
@@ -347,7 +438,7 @@ export class MaterialCatalogService {
     if (wasLocked) await pack.configure({ locked: false });
 
     try {
-      const folders = await CompendiumService.ensurePackFolders(pack, this.#folderDefinitions());
+      const folders = await CompendiumService.ensurePackFolders(pack, this.#folderDefinitions(), { only: this.#folderKeys(this.definitions({ includeAlchemy })) });
       const existing = await pack.getDocuments();
       const byMaterialId = new Map(existing
         .map(item => [String(item.getFlag(MODULE_ID, FLAGS.MATERIAL_ID) ?? ""), item])
@@ -429,13 +520,12 @@ export class MaterialCatalogService {
     const wasLocked = Boolean(pack.locked);
     if (wasLocked) await pack.configure({ locked: false });
     try {
-      const folders = await CompendiumService.ensurePackFolders(pack, this.#folderDefinitions());
       const materialId = `custom-${foundry.utils.randomID(16)}`;
       const normalized = this.#normalizeMaterial({
         id: materialId, name, family: "profession", nature: "trade", category: "general", rarity: "common",
         chance: this.economy().common?.chance ?? 0, quantity: "1", tags: [], requires: [], biomes: [], price: this.economy().common?.price ?? 0, denomination: "gp"
       });
-      const folder = folders.get("profession:general") ?? folders.get("profession") ?? null;
+      const folder = await this.#ownFolder(pack, normalized);
       const data = this.#itemData(normalized, folder?.id ?? null);
       data.flags ??= {};
       data.flags[MODULE_ID] ??= {};
@@ -460,7 +550,6 @@ export class MaterialCatalogService {
     if (wasLocked) await pack.configure({ locked: false });
 
     try {
-      const folders = await CompendiumService.ensurePackFolders(pack, this.#folderDefinitions());
       const economy = this.economy();
       if (item.pack === pack.collection && item.getFlag(MODULE_ID, FLAGS.MATERIAL)) return item;
       const existingDocs = await pack.getDocuments();
@@ -474,7 +563,7 @@ export class MaterialCatalogService {
       const sourceWeight = foundry.utils.deepClone(item.system?.weight ?? { value: 0, units: "lb" });
       const sourcePrice = foundry.utils.deepClone(item.system?.price ?? { value: economy[rarity]?.price ?? 0, denomination: "gp" });
       const normalized = this.#normalizeMaterial({ id: materialId, family, nature, rarity, category, tags: [], requires: [], biomes: [], chance: economy[rarity]?.chance ?? 0, quantity: "1" });
-      const folder = folders.get(`${normalized.family}:${normalized.category}`) ?? folders.get(normalized.family) ?? null;
+      const folder = await this.#ownFolder(pack, normalized);
       const data = {
         name: item.name,
         type: "loot",
@@ -592,12 +681,12 @@ export class MaterialCatalogService {
       const wasLocked = Boolean(pack.locked);
       if (wasLocked) await pack.configure({ locked: false });
       try {
-        const folders = await CompendiumService.ensurePackFolders(pack, this.#folderDefinitions());
-        const folder = folders.get(`${normalized.family}:${normalized.category}`) ?? folders.get(normalized.family) ?? null;
+        const folder = entry.contentPackId ? null : await this.#ownFolder(pack, normalized, item.folder);
         await item.update({
           name: normalized.name,
           img: normalized.img,
-          folder: folder?.id ?? null,
+          // Content packs with their own folder tree (PHANTYR) keep the Item where it is.
+          folder: entry.contentPackId ? (item.folder?.id ?? null) : (folder?.id ?? null),
           "system.rarities": rarityArray(normalized.rarity),
           "system.price.value": normalized.price,
           "system.price.denomination": normalized.denomination,
@@ -638,7 +727,7 @@ export class MaterialCatalogService {
     const wasLocked = Boolean(pack.locked);
     if (wasLocked) await pack.configure({ locked: false });
     try {
-      const folders = await CompendiumService.ensurePackFolders(pack, this.#folderDefinitions());
+      const folders = await CompendiumService.ensurePackFolders(pack, this.#folderDefinitions(), { only: this.#folderKeys(this.definitions()) });
       const docs = await pack.getDocuments();
       const byMaterialId = new Map(docs
         .filter(item => item.getFlag(MODULE_ID, FLAGS.MATERIAL_MANAGED))
@@ -808,6 +897,7 @@ export class MaterialCatalogService {
       denomination: String(item.system?.price?.denomination ?? "gp"),
       managed: false,
       source: "custom",
+      contentPackId: String(item.getFlag(MODULE_ID, FLAGS.CONTENT_PACK_ID) ?? ""),
       packUuid: item.uuid
     };
     if (!entry.category) entry.category = this.categoryFor(entry);

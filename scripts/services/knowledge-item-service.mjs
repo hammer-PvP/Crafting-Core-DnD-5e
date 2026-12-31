@@ -32,7 +32,6 @@ export class KnowledgeItemService {
 
   static async ensurePack() {
     const pack = await CompendiumService.ensureWorldItemPack({ name: this.PACK_NAME, label: this.PACK_LABEL });
-    await CompendiumService.ensurePackFolders(pack, this.SOURCE_FOLDERS);
     return pack;
   }
 
@@ -75,6 +74,38 @@ export class KnowledgeItemService {
       hash = BigInt.asUintN(64, hash * prime);
     }
     return hash.toString(16).padStart(16, "0");
+  }
+
+  /** What a GM decides in a Recipe. Names, images and Product snapshots follow the Items, so they don't count. */
+  static authoredFingerprint(recipe) {
+    if (!recipe) return "";
+    const reference = row => ({ uuid: row.uuid, sourceUuid: row.sourceUuid, quantity: row.quantity, matchMode: row.matchMode });
+    return this.recipeFingerprint({
+      ...recipe,
+      ingredients: RecipeService.ingredientSlots(recipe.ingredients ?? []).map(slot => ({ ...slot, options: slot.options.map(reference) })),
+      result: recipe.result ? { uuid: recipe.result.sourceUuid || recipe.result.uuid, quantity: recipe.result.quantity } : null
+    });
+  }
+
+  /** PHANTYR Items have no rarity, so the generic price would be 0. The pack's price, or the GM's, stays. */
+  static #keepPackPrice(data, item) {
+    if (item?.getFlag?.(MODULE_ID, FLAGS.CURATED_KIND) !== "phantyr-recipe" || Number(data.system?.price?.value) > 0) return;
+    const price = item.system?.price;
+    if (Number(price?.value) > 0) data.system.price = { value: Number(price.value), denomination: String(price.denomination || "gp") };
+  }
+
+  /** Leaves a pack Recipe the GM customized as it is, and records the pack version so no update is announced for it. */
+  static async keepCustomized(item, version) {
+    if (!item?.getFlag?.(MODULE_ID, FLAGS.PACK_CUSTOMIZED)) return false;
+    if (Number(item.getFlag(MODULE_ID, FLAGS.CURATED_VERSION)) !== Number(version)) {
+      await item.update({ [`flags.${MODULE_ID}.${FLAGS.CURATED_VERSION}`]: version }, { render: false });
+    }
+    return true;
+  }
+
+  static async customizedCount(packId) {
+    const docs = await this.pack()?.getDocuments() ?? [];
+    return docs.filter(item => item.getFlag(MODULE_ID, FLAGS.PACK_CUSTOMIZED) && item.getFlag(MODULE_ID, FLAGS.CONTENT_PACK_ID) === packId).length;
   }
 
   static sameRecipeDefinition(left, right) {
@@ -207,6 +238,7 @@ export class KnowledgeItemService {
       });
       data._id = source.item.id;
       data.system ??= {};
+      this.#keepPackPrice(data, source.item);
       const canonicalActivities = foundry.utils.deepClone(data.system.activities ?? {});
       const reconciledActivities = forcedDeletionMap(Object.keys(source.item._source?.system?.activities ?? {}));
       Object.assign(reconciledActivities, canonicalActivities);
@@ -279,8 +311,8 @@ export class KnowledgeItemService {
     if (wasLocked) await pack.configure({ locked: false });
 
     try {
-      const folders = await CompendiumService.ensurePackFolders(pack, this.SOURCE_FOLDERS);
       const label = this.#sourceType(recipe);
+      const folders = await CompendiumService.ensurePackFolders(pack, this.SOURCE_FOLDERS, { only: [label] });
       const folder = folders.get(label) ?? null;
       const data = this.#knowledgeItemData(recipe, { folderId: folder?.id ?? null, published: true });
 
@@ -307,7 +339,12 @@ export class KnowledgeItemService {
       // the same authoritative Item in place without pulling it out of that curated hierarchy.
       if (item?.getFlag(MODULE_ID, FLAGS.CURATED)) {
         const curatedKind = String(item.getFlag(MODULE_ID, FLAGS.CURATED_KIND) ?? "");
-        if (["culinary-recipe", "alchemy-recipe", "equipment-recipe"].includes(curatedKind)) data.folder = item.folder?.id ?? item.folder ?? data.folder ?? null;
+        if (["culinary-recipe", "alchemy-recipe", "equipment-recipe", "phantyr-recipe"].includes(curatedKind)) data.folder = item.folder?.id ?? item.folder ?? data.folder ?? null;
+        this.#keepPackPrice(data, item);
+        // The GM's version replaces the pack's one, and later pack updates leave it alone.
+        if (this.authoredFingerprint(item.getFlag(MODULE_ID, FLAGS.KNOWLEDGE_RECIPE_SNAPSHOT)) !== this.authoredFingerprint(recipe)) {
+          data.flags[MODULE_ID][FLAGS.PACK_CUSTOMIZED] = true;
+        }
       }
 
       const ItemClass = CONFIG.Item.documentClass ?? Item.implementation ?? Item;

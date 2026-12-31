@@ -3,8 +3,8 @@
     <i class="fa-solid fa-magnifying-glass"></i>
     <div>
       <span class="cc-kicker">Creature Intelligence</span>
-      <h1>Creature Scanner</h1>
-      <p>Analyze configured D&D5e Actor sources and build editable Harvest Profiles without modifying source Actors or Compendiums.</p>
+      <h1>Harvest Profiles</h1>
+      <p>Review and edit what each scanned creature can drop. Source Actors and Compendiums are never modified.</p>
     </div>
   </header>
 
@@ -13,15 +13,10 @@
       <i class="fa-solid fa-book"></i>
       <span>
         <strong>{{sourceCount}} source{{#unless (eq sourceCount 1)}}s{{/unless}} configured</strong>
-        <small>{{sourcePackCount}} Actor Compendium{{#unless (eq sourcePackCount 1)}}s{{/unless}}{{#if sourceLabels}} · {{#each sourceLabels}}{{this}}{{#unless @last}}, {{/unless}}{{/each}}{{/if}}</small>
+        <small>{{sourcePackCount}} Actor Compendium{{#unless (eq sourcePackCount 1)}}s{{/unless}} · {{catalogLabel}} materials{{#if sourceLabels}} · {{#each sourceLabels}}{{this}}{{#unless @last}}, {{/unless}}{{/each}}{{/if}}</small>
       </span>
     </div>
-    <button type="button" data-action="configure-sources"><i class="fa-solid fa-gear"></i> Configure Sources</button>
-    <button type="button" class="cc-primary-action" data-action="scan-packs" {{#unless sourcesConfigured}}disabled{{/unless}}><i class="fa-solid fa-wand-magic-sparkles"></i> Scan</button>
-    <div class="cc-scan-progress" data-scan-progress hidden>
-      <div><span data-scan-progress-bar></span></div>
-      <small data-scan-progress-label>Reading Compendium indexes…</small>
-    </div>
+    <button type="button" data-action="configure-sources"><i class="fa-solid fa-list-check"></i> World Setup</button>
   </div>
 
   <section class="cc-form-card cc-scanner-profiles">
@@ -62,7 +57,7 @@
         </div>
       </article>
       {{else}}
-      <div class="cc-scanner-empty cc-profile-empty"><i class="fa-solid fa-paw"></i><strong>No Harvest Profiles yet.</strong><span>Configure Actor sources, then run the Creature Scanner.</span></div>
+      <div class="cc-scanner-empty cc-profile-empty"><i class="fa-solid fa-paw"></i><strong>No Harvest Profiles yet.</strong><span>Follow World Setup to choose sources and materials, then scan.</span></div>
       {{/each}}
     </div>
   </section>

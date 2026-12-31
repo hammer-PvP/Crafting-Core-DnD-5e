@@ -18,6 +18,9 @@ export class RecipeService {
   });
 
   static registerSettings() {
+    game.settings.register(MODULE_ID, SETTINGS.RECIPES_BACKUP, {
+      name: "Crafting Core Recipe Drafts Backup", scope: "world", config: false, type: Object, default: {}
+    });
     game.settings.register(MODULE_ID, SETTINGS.RECIPES, {
       name: "Crafting Core Recipes",
       scope: "world",
@@ -93,11 +96,32 @@ export class RecipeService {
     return count;
   }
 
+  /** Recipe drafts removed by the one-time cleanup below, kept so the GM can bring them back. */
+  static draftBackup() {
+    const backup = game.settings.get(MODULE_ID, SETTINGS.RECIPES_BACKUP);
+    return backup && typeof backup === "object" && !Array.isArray(backup) ? backup : {};
+  }
+
+  static async restoreDraftBackup() {
+    if (!game.user?.isGM) throw new Error("Only a GM can restore Recipe drafts.");
+    const backup = foundry.utils.deepClone(this.draftBackup());
+    const current = this.all();
+    const missing = Object.keys(backup).filter(id => !current[id]);
+    if (missing.length) {
+      await game.settings.set(MODULE_ID, SETTINGS.RECIPES, { ...backup, ...current });
+      Hooks.callAll(`${MODULE_ID}.recipesChanged`, missing);
+    }
+    await game.settings.set(MODULE_ID, SETTINGS.RECIPES_BACKUP, {});
+    return missing.length;
+  }
+
   static async purgeLegacyDraftsOnce(version=1) {
     if (!game.user?.isGM) return { purged: 0, migrated: false };
     const stored = game.settings.get(MODULE_ID, SETTINGS.MAINTENANCE_STATE);
     const state = stored && typeof stored === "object" && !Array.isArray(stored) ? foundry.utils.deepClone(stored) : {};
     if (Number(state.draftPurgeVersion ?? 0) >= Number(version)) return { purged: 0, migrated: false };
+    const drafts = foundry.utils.deepClone(this.all());
+    if (Object.keys(drafts).length) await game.settings.set(MODULE_ID, SETTINGS.RECIPES_BACKUP, drafts);
     const purged = await this.clearAllDrafts();
     state.draftPurgeVersion = Number(version);
     state.draftPurgedAt = Date.now();
@@ -309,16 +333,22 @@ export class RecipeService {
         requiresCheck: row?.requiresCheck !== false, // legacy checkpoints always require their check
         id: String(row?.id || progressCheck.id || "smith"),
         dc: Math.clamp(Math.floor(Number(row?.dc) || 10), 1, 40),
+        // The crafter's chosen proficiency replaces this check when the Project starts.
+        ...(row?.followsFinalCheck ? { followsFinalCheck: true } : {}),
+        // Hours lost when this check fails, when it differs from the shared "Progress Lost".
+        ...(Number(row?.regressBy) >= 1 ? { regressBy: Math.min(99, Math.floor(Number(row.regressBy))) } : {}),
         workstation: { required: Boolean(station.required), name: "" }
       };
     }).filter(row => Number.isInteger(row.hour) && row.hour >= 1 && row.hour <= requiredWork)
-      .sort((a, b) => a.hour - b.hour);
-    // Imported content can be malformed; never create ambiguous duplicate barriers.
+      .sort((a, b) => a.hour - b.hour || Number(b.requiresCheck) - Number(a.requiresCheck));
+    // One hour may hold a check that ends a stage and, after it, a workstation that opens the next.
+    // Any other repetition is malformed imported content; never create ambiguous barriers.
     const uniqueHours = new Set();
     const uniqueIds = new Set();
     const normalizedMilestones = milestones.filter(row => {
-      if (uniqueHours.has(row.hour) || uniqueIds.has(row.checkpointId)) return false;
-      uniqueHours.add(row.hour); uniqueIds.add(row.checkpointId); return true;
+      const slot = `${row.hour}:${row.requiresCheck ? "check" : "station"}`;
+      if (uniqueHours.has(slot) || uniqueIds.has(row.checkpointId)) return false;
+      uniqueHours.add(slot); uniqueIds.add(row.checkpointId); return true;
     });
     // Older recipes may have a project-wide station prerequisite. Preserve it
     // only for historical recipes; all new workstation requirements belong to
@@ -338,6 +368,8 @@ export class RecipeService {
     return {
       requiredWork,
       cadence: source.cadence === "short" ? "short" : "long",
+      // Optional: starting only reserves the materials and the first rest gives the first hour.
+      ...(source.startsWithRest ? { startsWithRest: true } : {}),
       workstation: { required: Boolean(station.required), name: "" },
       progressCheck: {
         required: Boolean(hourlyRequired || milestonesEnabled),

@@ -701,6 +701,9 @@ export class CraftingService {
     if (config.workstation.required) this.#consumeStationGrant(request, "project");
     const reservedMaterials = await this.#reserveIngredients(actor, selectedRequirements, { revealNames: prepared.playerVisibility?.ingredients });
     const snapshot = RecipeService.snapshot(recipe);
+    if (finalCheck?.type && finalCheck?.id) for (const milestone of snapshot.project?.progressCheck?.milestones ?? []) {
+      if (milestone.followsFinalCheck) Object.assign(milestone, { type: finalCheck.type, id: finalCheck.id });
+    }
     // Projects intentionally freeze the Product definition when the Project begins. This keeps
     // existing/in-progress Projects stable while future Projects use the newest synchronized source.
     let frozenResult;
@@ -730,6 +733,15 @@ export class CraftingService {
       finalPolicy: { automaticSuccess: prepared.resolution.automaticSuccess, rollRequired: prepared.resolution.rollRequired }
     };
     await actor.setFlag(MODULE_ID, FLAGS.CRAFTING_JOB, project);
+    // Downtime already charged an hour for this start, so it always counts as work.
+    if (config.startsWithRest && !checkApplies && !DowntimeService.active) {
+      const cadence = this.#cadenceLabel(project.cadence);
+      await this.#postProjectMessage(actor, snapshot, "Project Started", "The materials are reserved and the work has begun.");
+      return {
+        outcome: "started", project: this.prepareProjectForActor(actor, project),
+        feedback: this.#feedback("Project Started", `The materials are reserved. Each ${cadence} allows one hour of work.`, [], "success", "fa-solid fa-hammer")
+      };
+    }
     return this.#applyProgressAttempt(actor, project, snapshot, { checkApplies, rollResult, initial: true });
   }
 
@@ -848,7 +860,7 @@ export class CraftingService {
         stage: "progress", total: roll.total, dc: checkpoint.dc
       });
       if (failure.mode === "regress") {
-        project.completedWork = Math.max(0, Number(project.completedWork || 0) - failure.regressBy);
+        project.completedWork = Math.max(0, Number(project.completedWork || 0) - (checkpoint.regressBy ?? failure.regressBy));
         // Regression cancels unearned deferred bonuses from an earlier Extra Effort.
         project.deferredProgress = 0;
         project.checkpointRetryId = "";

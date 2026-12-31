@@ -1,6 +1,7 @@
 import {
   DEFAULT_KNOWLEDGE_ICON,
   FILE_PICKER_ROOT,
+  FLAGS,
   KNOWLEDGE_ICONS,
   KNOWLEDGE_PRICE_BY_RARITY,
   MODULE_ID
@@ -10,11 +11,14 @@ import { RecipeService } from "../services/recipe-service.mjs";
 import { ProductSourceService } from "../services/product-source-service.mjs";
 import { primaryRarity } from "../utils/dnd5e-data.mjs";
 import { ResultDialog } from "../ui/result-dialog.mjs";
-import { MaterialCatalogApp } from "./material-catalog-app.mjs";
 import { MaterialGeneratorApp } from "./material-generator-app.mjs";
-import { CreatureScannerApp } from "./creature-scanner-app.mjs";
+import { CraftingCoreSettingsApp } from "./crafting-core-settings-app.mjs";
+import { ContentPackService } from "../services/content-pack-service.mjs";
+import { MaterialCatalogSourceService } from "../services/material-catalog-source-service.mjs";
+import { WorldSetupService } from "../services/world-setup-service.mjs";
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
+const SETUP_HOOKS = ["scannerSourcesChanged", "materialCatalogSourceChanged", "harvestProfilesChanged", "materialsChanged"].map(name => `dnd5e-crafting-core.${name}`);
 const TextEditor = foundry.applications.ux.TextEditor.implementation;
 
 export class CraftingCoreApp extends HandlebarsApplicationMixin(ApplicationV2) {
@@ -35,10 +39,42 @@ export class CraftingCoreApp extends HandlebarsApplicationMixin(ApplicationV2) {
   activeView = "drafts";
   draft = null;
   pendingContentScroll = null;
+  listSearch = { drafts: "", knowledge: "" };
+  listScroll = { drafts: 0, knowledge: 0 };
 
   constructor(options={}) {
     super(options);
     this.#newDraft();
+  }
+
+  /** Only while something is pending, so a configured World sees nothing new. */
+  async #setupNotice() {
+    try {
+      const status = await WorldSetupService.status();
+      if (status.complete) return null;
+      const next = !status.sourcesReady ? "Choose the creature sources." : !status.materialsReady ? "Choose the World's materials." : "The creature scan is still pending.";
+      return { title: `World Setup: ${status.done} of 3 done`, next };
+    } catch (error) {
+      console.warn("Crafting Core | Could not read the World Setup status.", error);
+      return null;
+    }
+  }
+
+  /** Updates the notice alone: a full render would drop text the GM is typing in the Builder. */
+  async #refreshSetupNotice() {
+    const banner = this.element?.querySelector("[data-setup-banner]");
+    if (!banner) return;
+    const setup = await this.#setupNotice();
+    banner.hidden = !setup;
+    if (!setup) return;
+    banner.querySelector("[data-setup-title]").textContent = setup.title;
+    banner.querySelector("[data-setup-next]").textContent = setup.next;
+  }
+
+  async close(options={}) {
+    for (const [name, id] of this._ccSetupHooks ?? []) Hooks.off(name, id);
+    this._ccSetupHooks = null;
+    return super.close(options);
   }
 
   async _prepareContext() {
@@ -46,11 +82,13 @@ export class CraftingCoreApp extends HandlebarsApplicationMixin(ApplicationV2) {
     const recipes = RecipeService.list();
     const publishedSources = await KnowledgeItemService.publishedSources();
     const publishedById = new Map(publishedSources.map(source => [source.recipeId, source]));
+    // Recipes of the catalog this World doesn't use have no Materials here. They stay in the Compendium.
+    const usableSources = publishedSources.filter(source => MaterialCatalogSourceService.recipeAllowed(ContentPackService.packIdForDocument(source.item)));
 
     if (this.selectedId && !recipes.some(recipe => recipe.id === this.selectedId)) this.#newDraft();
     if (this.activeView === "knowledge") {
-      if (!this.selectedPublishedRecipeId || !publishedById.has(this.selectedPublishedRecipeId)) {
-        this.selectedPublishedRecipeId = publishedSources[0]?.recipeId ?? null;
+      if (!this.selectedPublishedRecipeId || !usableSources.some(source => source.recipeId === this.selectedPublishedRecipeId)) {
+        this.selectedPublishedRecipeId = usableSources[0]?.recipeId ?? null;
       }
     }
 
@@ -111,8 +149,12 @@ export class CraftingCoreApp extends HandlebarsApplicationMixin(ApplicationV2) {
     });
     return {
       activeView: this.activeView,
+      listSearch: this.listSearch[this.activeView] ?? "",
+      setup: await this.#setupNotice(),
       recipeCount: recipes.length,
-      publishedCount: publishedSources.length,
+      publishedCount: usableSources.length,
+      hiddenPublishedCount: publishedSources.length - usableSources.length,
+      hiddenCatalogLabel: MaterialCatalogSourceService.options().find(option => !option.selected)?.label ?? "",
       recipes: recipes.map(recipe => {
         const source = publishedById.get(recipe.id) ?? null;
         const pending = Boolean(source && !KnowledgeItemService.sameRecipeDefinition(recipe, source.recipe));
@@ -120,13 +162,14 @@ export class CraftingCoreApp extends HandlebarsApplicationMixin(ApplicationV2) {
           ...recipe,
           craftingSeconds: Math.max(0, Number(recipe.craftingTime) || 0),
           selected: recipe.id === this.selectedId,
+          searchText: this.#searchText(recipe, source?.item?.name),
           published: Boolean(source),
           pending,
           sourceType: source?.sourceType ?? recipe.knowledge?.label ?? "Recipe",
           publicationStatus: source ? (pending ? "Published · Changes pending" : "Published · Up to date") : "Draft only"
         };
       }),
-      publishedSources: publishedSources.map(source => {
+      publishedSources: usableSources.map(source => {
         const draft = RecipeService.get(source.recipeId);
         const pending = Boolean(draft && !KnowledgeItemService.sameRecipeDefinition(draft, source.recipe));
         return {
@@ -138,6 +181,8 @@ export class CraftingCoreApp extends HandlebarsApplicationMixin(ApplicationV2) {
           img: source.item.img || source.recipe.img,
           sourceType: source.sourceType,
           selected: source.recipeId === this.selectedPublishedRecipeId,
+          searchText: this.#searchText(source.recipe, source.item.name),
+          customized: Boolean(source.item.getFlag(MODULE_ID, FLAGS.PACK_CUSTOMIZED)),
           hasDraft: Boolean(draft),
           pending,
           draftStatus: !draft ? "No Builder draft" : (pending ? "Unpublished changes" : "Draft synchronized")
@@ -182,8 +227,58 @@ export class CraftingCoreApp extends HandlebarsApplicationMixin(ApplicationV2) {
     };
   }
 
+  #fold(value) {
+    return String(value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  }
+
+  #searchText(recipe, sourceName="") {
+    return this.#fold([recipe?.name, sourceName, recipe?.result?.name].filter(Boolean).join(" "));
+  }
+
+  /** Filters the list in place, so typing never rebuilds the window or an unsaved draft. */
+  #bindListSearch(root) {
+    const list = root.querySelector(".cc-recipe-list");
+    const input = root.querySelector("[data-list-search]");
+    if (!list || !input) return;
+    const view = this.activeView;
+    const rows = [...list.querySelectorAll("[data-search]")];
+    const apply = () => {
+      const words = this.#fold(input.value).split(/\s+/).filter(Boolean);
+      let shown = 0;
+      for (const row of rows) {
+        row.hidden = !words.every(word => row.dataset.search.includes(word));
+        if (!row.hidden) shown += 1;
+      }
+      root.querySelector("[data-list-no-match]").hidden = !words.length || shown > 0;
+      root.querySelector("[data-list-count]").textContent = words.length ? `${shown} / ${rows.length}` : String(rows.length);
+    };
+    apply();
+    list.scrollTop = this.listScroll[view] ?? 0;
+    list.addEventListener("scroll", () => { this.listScroll[view] = list.scrollTop; });
+    input.addEventListener("input", () => {
+      this.listSearch[view] = input.value;
+      apply();
+      list.scrollTop = 0;
+    });
+    input.addEventListener("keydown", event => { if (event.key === "Enter") event.preventDefault(); });
+  }
+
+  async #openResultItem(event, result) {
+    event.preventDefault();
+    try {
+      const item = await ProductSourceService.editableItem(result);
+      if (!item) throw new Error("The crafted Item could not be found.");
+      item.sheet?.render?.({ force: true });
+    } catch (error) {
+      console.error(`${MODULE_ID} | Could not open the crafted Item.`, error);
+      ui.notifications.error(error.message ?? "Crafting Core could not open the crafted Item.");
+    }
+  }
+
   _onRender() {
     const root = this.element;
+    this.#bindListSearch(root);
+    this._ccSetupHooks ??= SETUP_HOOKS.map(name => [name, Hooks.on(name, () => this.#refreshSetupNotice())]);
     root.querySelector('[data-action="show-drafts"]')?.addEventListener("click", event => {
       event.preventDefault();
       if (this.activeView === "drafts") return;
@@ -200,20 +295,16 @@ export class CraftingCoreApp extends HandlebarsApplicationMixin(ApplicationV2) {
     root.querySelector('[data-action="new-recipe"]')?.addEventListener("click", event => {
       event.preventDefault(); this.activeView = "drafts"; this.#newDraft(); this.render({ force: true });
     });
-    root.querySelector('[data-action="open-material-catalog"]')?.addEventListener("click", event => {
-      event.preventDefault();
-      new MaterialCatalogApp().render({ force: true });
-    });
     root.querySelector('[data-action="open-material-generator"]')?.addEventListener("click", event => {
       event.preventDefault();
       const launcher = game.modules?.get?.(MODULE_ID)?.api?.openGenerator;
       if (typeof launcher === "function") launcher();
       else new MaterialGeneratorApp().render({ force: true });
     });
-    root.querySelector('[data-action="open-creature-scanner"]')?.addEventListener("click", event => {
+    root.querySelectorAll('[data-action="open-world-setup"]').forEach(button => button.addEventListener("click", event => {
       event.preventDefault();
-      new CreatureScannerApp().render({ force: true });
-    });
+      CraftingCoreSettingsApp.open();
+    }));
     root.querySelector('[data-action="open-learn-sources"]')?.addEventListener("click", async event => {
       event.preventDefault();
       const pack = KnowledgeItemService.pack() ?? await KnowledgeItemService.ensurePack();
@@ -229,6 +320,12 @@ export class CraftingCoreApp extends HandlebarsApplicationMixin(ApplicationV2) {
     }));
     root.querySelector('[data-action="edit-published-source"]')?.addEventListener("click", event => this.#editPublished(event));
     root.querySelector('[data-action="open-published-item"]')?.addEventListener("click", event => this.#openPublishedItem(event));
+    root.querySelector('[data-action="open-published-result"]')?.addEventListener("click", async event => {
+      event.preventDefault();
+      const source = await KnowledgeItemService.publishedSource(this.selectedPublishedRecipeId);
+      await this.#openResultItem(event, source?.recipe?.result);
+    });
+    root.querySelector('[data-action="open-result"]')?.addEventListener("click", event => this.#openResultItem(event, this.draft?.result));
     root.querySelector('[data-action="unpublish-source"]')?.addEventListener("click", event => this.#unpublish(event));
     for (const name of ["proficiency1", "proficiency2", "proficiencyMatch", "attemptPolicy", "proficientPolicy", "requireCraftingCheck", "craftingDC"]) {
       root.querySelector(`[name="${name}"]`)?.addEventListener("change", () => {
@@ -555,6 +652,8 @@ export class CraftingCoreApp extends HandlebarsApplicationMixin(ApplicationV2) {
       const old = project.progressCheck.milestones?.find(m => m.checkpointId === card.dataset.checkpointId) ?? {};
       const [type, id] = String(card.querySelector('[data-checkpoint-check]')?.value || "tool:smith").split(":", 2);
       return {
+        ...(old.followsFinalCheck && old.type === type && old.id === id ? { followsFinalCheck: true } : {}),
+        ...(old.regressBy && old.hour === Number(card.querySelector('[data-checkpoint-hour]')?.value ?? old.hour) ? { regressBy: old.regressBy } : {}),
         checkpointId: card.dataset.checkpointId,
         hour: Number(card.querySelector('[data-checkpoint-hour]')?.value ?? old.hour),
         type, id,
@@ -755,14 +854,16 @@ export class CraftingCoreApp extends HandlebarsApplicationMixin(ApplicationV2) {
     for (const card of cards) {
       const hour = Number(card.querySelector('[data-checkpoint-hour]')?.value);
       const dc = Number(card.querySelector('[data-checkpoint-dc]')?.value);
-      if (!Number.isInteger(hour) || hour < 1 || hour > total || hours.has(hour)) {
-        throw new Error("Checkpoint hours must be unique whole numbers within the project duration.");
+      if (!Number.isInteger(hour) || hour < 1 || hour > total) {
+        throw new Error("Checkpoint hours must be whole numbers within the project duration.");
       }
       const requiresCheck = card.querySelector('[data-checkpoint-requires-check]')?.checked;
       const requiresStation = card.querySelector('[data-checkpoint-station-required]')?.checked;
       if (!requiresCheck && !requiresStation) throw new Error("Each checkpoint must require a Check, a Suitable Workstation, or both.");
       if (requiresCheck && (!Number.isInteger(dc) || dc < 1 || dc > 40)) throw new Error("Checkpoint DC must be between 1 and 40.");
-      hours.add(hour);
+      const slot = `${hour}:${requiresCheck ? "check" : "station"}`;
+      if (hours.has(slot)) throw new Error("The same hour can hold one Check and one workstation-only checkpoint, not two of the same kind.");
+      hours.add(slot);
     }
   }
 

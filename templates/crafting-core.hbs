@@ -14,6 +14,7 @@
       <button type="button" class="{{#if (eq activeView "knowledge")}}active{{/if}}" data-action="show-knowledge-base"><i class="fa-solid fa-book-bookmark"></i><span>Knowledge Base</span><small>{{publishedCount}}</small></button>
     </div>
 
+    <div class="cc-setup-banner" data-setup-banner {{#unless setup}}hidden{{/unless}}><span><strong data-setup-title>{{setup.title}}</strong><span data-setup-next>{{setup.next}}</span></span><button type="button" data-action="open-world-setup">Open World Setup</button></div>
     {{#if (eq activeView "drafts")}}
     <button type="button" class="cc-new-recipe" data-action="new-recipe"><i class="fa-solid fa-plus"></i> New Recipe Draft</button>
     {{else}}
@@ -21,35 +22,39 @@
     {{/if}}
 
     <div class="cc-sidebar-tools">
-      <button type="button" class="cc-materials-launch" data-action="open-material-catalog"><i class="fa-solid fa-boxes-stacked"></i><span>Materials</span></button>
+      <button type="button" class="cc-materials-launch" data-action="open-learn-sources" data-tooltip="Open the Compendium of published Recipes"><i class="fa-solid fa-book"></i><span>Learn Sources</span></button>
       <button type="button" class="cc-materials-launch cc-generator-launch" data-action="open-material-generator"><i class="fa-solid fa-dice-d20"></i><span>Generate</span></button>
-      <button type="button" class="cc-materials-launch cc-scanner-launch" data-action="open-creature-scanner"><i class="fa-solid fa-magnifying-glass"></i><span>Scanner</span></button>
-      <button type="button" class="cc-materials-launch" data-action="open-learn-sources"><i class="fa-solid fa-book"></i><span>Open Compendium</span></button>
     </div>
+    <button type="button" class="cc-setup-link cc-setup-entry" data-action="open-world-setup"><i class="fa-solid fa-list-check"></i> World Setup</button>
 
     {{#if (eq activeView "drafts")}}
-    <div class="cc-sidebar-section-label"><span>Builder Drafts</span><small>{{recipeCount}}</small></div>
+    <div class="cc-sidebar-section-label"><span>Builder Drafts</span><small data-list-count>{{recipeCount}}</small></div>
+    <input type="search" class="cc-list-search" data-list-search value="{{listSearch}}" placeholder="Search recipes" aria-label="Search recipes">
     <nav class="cc-recipe-list">
       {{#each recipes}}
-      <button type="button" class="cc-recipe-nav {{#if selected}}active{{/if}}" data-recipe-id="{{id}}">
+      <button type="button" class="cc-recipe-nav {{#if selected}}active{{/if}}" data-recipe-id="{{id}}" data-search="{{searchText}}">
         <img src="{{img}}" alt="">
         <span><strong>{{name}}</strong><small>{{publicationStatus}} · {{#if (eq craftingMode "project")}}{{project.requiredWork}} h{{else}}{{craftingSeconds}} sec{{/if}}</small></span>
       </button>
       {{else}}
       <div class="cc-empty-sidebar"><i class="fa-solid fa-scroll"></i><span>No Recipe Builder drafts.</span></div>
       {{/each}}
+      <p class="cc-list-no-match" data-list-no-match hidden>No recipe matches this search.</p>
     </nav>
     {{else}}
-    <div class="cc-sidebar-section-label"><span>Published Knowledge</span><small>{{publishedCount}}</small></div>
+    {{#if hiddenPublishedCount}}<p class="cc-hidden-recipes"><i class="fa-solid fa-eye-slash"></i> {{hiddenPublishedCount}} recipes made with {{hiddenCatalogLabel}} materials are not listed, because this World doesn't use that catalog. Nothing was deleted.</p>{{/if}}
+    <div class="cc-sidebar-section-label"><span>Published Knowledge</span><small data-list-count>{{publishedCount}}</small></div>
+    <input type="search" class="cc-list-search" data-list-search value="{{listSearch}}" placeholder="Search recipes" aria-label="Search recipes">
     <nav class="cc-recipe-list">
       {{#each publishedSources}}
-      <button type="button" class="cc-recipe-nav cc-published-nav {{#if selected}}active{{/if}}" data-published-recipe-id="{{recipeId}}">
+      <button type="button" class="cc-recipe-nav cc-published-nav {{#if selected}}active{{/if}}" data-published-recipe-id="{{recipeId}}" data-search="{{searchText}}">
         <img src="{{img}}" alt="">
-        <span><strong>{{name}}</strong><small>{{sourceType}} · {{draftStatus}}</small></span>
+        <span><strong>{{name}}</strong><small>{{sourceType}} · {{#if customized}}Customized · {{/if}}{{draftStatus}}</small></span>
       </button>
       {{else}}
       <div class="cc-empty-sidebar"><i class="fa-solid fa-book-open"></i><span>No published Knowledge Sources.</span></div>
       {{/each}}
+      <p class="cc-list-no-match" data-list-no-match hidden>No recipe matches this search.</p>
     </nav>
     {{/if}}
   </aside>
@@ -288,6 +293,7 @@
           <img src="{{draft.result.img}}" alt="">
           <div><strong>{{draft.result.name}}</strong><small>{{draft.result.type}}</small></div>
           <label><span>Qty</span><input type="number" min="1" step="1" name="resultQuantity" value="{{draft.result.quantity}}"></label>
+          <button type="button" class="cc-icon-button" data-action="open-result" data-tooltip="Open this Item to edit it" aria-label="Open this Item to edit it"><i class="fa-solid fa-pen-to-square"></i></button>
           <button type="button" class="cc-icon-button danger" data-action="clear-result"><i class="fa-solid fa-xmark"></i></button>
         </div>
         {{else}}
@@ -374,6 +380,7 @@
             <span class="cc-kicker">Output</span>
             {{#if selectedPublished.recipe.result}}
             <div class="cc-result-card cc-knowledge-result"><img src="{{selectedPublished.recipe.result.img}}" alt=""><div><strong>{{selectedPublished.recipe.result.name}}</strong><small>{{selectedPublished.recipe.result.type}}</small></div><strong>×{{selectedPublished.recipe.result.quantity}}</strong></div>
+            <button type="button" class="cc-secondary-action cc-open-result" data-action="open-published-result"><i class="fa-solid fa-pen-to-square"></i> Edit Crafted Item</button>
             {{else}}<div class="cc-empty-row">No output snapshot.</div>{{/if}}
           </div>
         </div>
@@ -389,7 +396,7 @@
     </div>
 
     <footer class="cc-footer cc-knowledge-footer">
-      <button type="button" class="cc-secondary-action" data-action="open-learn-sources"><i class="fa-solid fa-book"></i> Open Learn Sources</button>
+      <button type="button" class="cc-secondary-action" data-action="open-learn-sources" data-tooltip="Open the Compendium of published Recipes"><i class="fa-solid fa-book"></i> Open Learn Sources</button>
       <button type="button" class="cc-primary-action" data-action="show-drafts"><i class="fa-solid fa-pen-ruler"></i> Drafts / Recipe Builder</button>
     </footer>
     {{/if}}

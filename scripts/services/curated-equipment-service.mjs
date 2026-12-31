@@ -2,6 +2,7 @@ import { canonicalEquipmentIcon } from "../data/canonical-icon-catalog.mjs";
 import { FLAGS, KNOWLEDGE_ICONS, MODULE_ID, SETTINGS } from "../constants.mjs";
 import { CompendiumService } from "./compendium-service.mjs";
 import { KnowledgeItemService } from "./knowledge-item-service.mjs";
+import { MaterialCatalogSourceService } from "./material-catalog-source-service.mjs";
 import { MaterialCatalogService } from "./material-catalog-service.mjs";
 import { ProductSourceService } from "./product-source-service.mjs";
 import { RecipeService } from "./recipe-service.mjs";
@@ -288,6 +289,8 @@ export class CuratedEquipmentService {
     return this.#balancedSlot({ label: spec.label, ids: spec.ids, quantity: Math.max(1, Math.round(cost / spec.unit)), materialDocs, slotId: `${seed}-enhancement` });
   }
 
+  static get CONTENT_VERSION() { return VERSION; }
+
   static #subfolders(prefix) {
     return [
       { key: `${prefix}:weapons`, name: "Weapons", parent: prefix },
@@ -330,7 +333,7 @@ export class CuratedEquipmentService {
     const docs = await productPack.getDocuments();
     const managed = docs.filter(d => String(d.getFlag(MODULE_ID, FLAGS.CONTENT_PACK_ID) ?? "") === "srd-equipment" && d.getFlag(MODULE_ID, FLAGS.PRODUCT_MANAGED));
     if (!managed.length) return { products: 0, blueprints: 0 };
-    const prodFolders = await CompendiumService.ensurePackFolders(productPack, this.#productFolders());
+    const prodFolders = await CompendiumService.ensurePackFolders(productPack, this.#productFolders(), { only: managed.map(d => this.#folderKey(String(d.getFlag(MODULE_ID, FLAGS.PRODUCT_SUBCATEGORY) ?? ""), false, d)) });
     const prodKeys = new Map();
     const changes = [];
     for (const d of managed) {
@@ -346,7 +349,9 @@ export class CuratedEquipmentService {
     let blueprintChanges = [];
     if (knowledgePack) {
       const knowledge = await knowledgePack.getDocuments();
-      const folders = await CompendiumService.ensurePackFolders(knowledgePack, this.#knowledgeFolders());
+      const folders = await CompendiumService.ensurePackFolders(knowledgePack, this.#knowledgeFolders(), {
+        only: knowledge.map(item => prodKeys.get(String(item.getFlag(MODULE_ID, FLAGS.KNOWLEDGE_RECIPE_ID) ?? ""))).filter(Boolean).map(key => key.replace(/^equipment/, "curated:equipment"))
+      });
       for (const item of knowledge) {
         const id = String(item.getFlag(MODULE_ID, FLAGS.KNOWLEDGE_RECIPE_ID) ?? "");
         if (!id.startsWith("equipment-recipe-") || !prodKeys.has(id)) continue;
@@ -594,7 +599,7 @@ export class CuratedEquipmentService {
 
   static async #syncProducts(entries, { onProgress=null, overallBase=0, overallTotal=1 }={}) {
     const pack = await ProductSourceService.ensureProductsPack();
-    const folders = await CompendiumService.ensurePackFolders(pack, this.#productFolders());
+    const folders = await CompendiumService.ensurePackFolders(pack, this.#productFolders(), { only: entries.map(entry => this.#folderKey(entry.category, false, entry.base)) });
     const wasLocked = Boolean(pack.locked); if (wasLocked) await pack.configure({ locked: false });
     let created = 0, updated = 0, current = 0;
     const documents = new Map();
@@ -678,7 +683,7 @@ export class CuratedEquipmentService {
 
   static async #syncRecipes(entries, productDocs, materialDocs, { onProgress=null, overallBase=0, overallTotal=1 }={}) {
     const pack = await KnowledgeItemService.ensurePack();
-    const folders = await CompendiumService.ensurePackFolders(pack, this.#knowledgeFolders());
+    const folders = await CompendiumService.ensurePackFolders(pack, this.#knowledgeFolders(), { only: entries.map(entry => this.#folderKey(entry.category, true, entry.base)) });
     const wasLocked = Boolean(pack.locked); if (wasLocked) await pack.configure({ locked: false });
     let created = 0, updated = 0, current = 0;
     try {
@@ -693,6 +698,10 @@ export class CuratedEquipmentService {
         recipe.result = await ProductSourceService.referenceForItem(product, entry.category === "ammunition" ? 10 : 1);
         recipe = RecipeService.snapshot(recipe);
         let existing = byId.get(recipe.id) ?? null;
+        if (await KnowledgeItemService.keepCustomized(existing, VERSION)) {
+          current += 1;
+          continue;
+        }
         if (existing) recipe.publication = {
           uuid: existing.uuid, pack: pack.collection, sourceType: "Blueprint",
           publishedAt: Number(existing.getFlag(MODULE_ID, FLAGS.KNOWLEDGE_PUBLISHED_AT)) || Date.now(), updatedAt: Date.now()
@@ -766,6 +775,7 @@ export class CuratedEquipmentService {
 
   static async restoreAll({ onProgress=null }={}) {
     if (!game.user?.isGM) throw new Error("Only a GM can restore Curated Equipment.");
+    MaterialCatalogSourceService.assertPackAllowed("srd-equipment");
     const bases = await this.baseItems();
     if (!bases.length) throw new Error("No mundane weapons, armor, shields, or ammunition were found in dnd5e.equipment24.");
     const materialDocs = await MaterialCatalogService.materialDocumentsById({ ensureComplete: true, includeAlchemy: false });

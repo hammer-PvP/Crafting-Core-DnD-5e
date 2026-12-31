@@ -18,7 +18,7 @@ You can start with your own content or install the optional content packs includ
 ## Getting Started — GM
 
 1. **Open the Item Directory** and click **Crafting Core**.
-2. Open **Materials** to enter the **Crafting Core Catalog**. Create or register your own Materials and Products, or open **Content Packs** to install a ready-made library.
+2. Open **World Setup** to choose your sources and this World's materials, and to install ready-made packs. **Open Catalog**, in the Materials step, lets you create or register your own Materials and Products.
 3. Return to **Crafting Core**, choose **New Recipe Draft**, and create a recipe using the materials and output item you want.
 4. Click **Save Draft** while editing. When the recipe is ready for players, use **Publish to Private Compendium**.
 5. Find the published item in **Crafting Core — Learn Sources** and give it to a character. The character uses its **Learn Recipe** activity.
@@ -28,20 +28,23 @@ You can start with your own content or install the optional content packs includ
 
 ## Materials, Products, and Content Packs
 
-The **Crafting Core Catalog** has three areas:
+The **Crafting Core Catalog** opens from **World Setup → Materials & Products** and has two areas. Packs are installed in that same step:
 
 | Area | What it is for |
 | --- | --- |
 | **Materials** | Materials available in the current world. Create new ones or register existing items. |
 | **Products** | Items that recipes can produce. Register your own items or use items from installed content. |
-| **Content Packs** | Optional collections the GM can deliberately install or restore. |
+| **Content Packs** (in World Setup) | Optional collections the GM can deliberately install or restore. |
 
 Available built-in packs include:
 
-- **Hammer — Materials:** a ready-made material catalog.
+- **Curated Items:** a ready-made, generic material catalog.
 - **Hammer — Culinary:** food and drink products with learnable recipes.
 - **Hammer — Alchemy & Inscription:** consumables, inks, inscriptions, and their recipes.
 - **SRD Equipment Crafting:** equipment products and recipes based on available D&D 5e SRD items, including enhanced equipment variants.
+- **PHANTYR:** materials and recipes from the PHANTYR book. It needs the PHANTYR — Mecânicas module, version 1.4.0 or newer.
+
+A World uses Curated Items or PHANTYR, never both. Choose in **World Setup → Materials & Products**. Culinary, Alchemy & Inscription and Equipment also install **Curated Items** when it is missing.
 
 Packs are **optional**. Installing or restoring a pack affects its managed content; it does not replace unrelated items created by the GM. You can also use ordinary D&D 5e items as ingredients without registering every item as a Crafting Core material.
 
@@ -60,7 +63,7 @@ These are native system properties, **not** a parallel hunger/thirst tracker. It
 
 After installing the new module version in a World that **already has Hammer — Culinary**:
 
-1. Back up the World and open **Crafting Core → Materials → Content Packs** as GM.
+1. Back up the World and open **World Setup → Materials & Products** as GM.
 2. On **Hammer — Culinary**, click **Update Nutrition & Hydration** (not **Restore Defaults**).
 3. Confirm the update. It will refresh only existing managed Culinary Products and recognized copies already on Character/NPC inventories, World Items, and unlinked Tokens.
 4. Inspect one Meal, one fermented Drink, one distilled Drink, and a complete Feast in the D&D5e Item sheet's **Details → Consumable Properties**.
@@ -141,17 +144,21 @@ Use **Generate** from the Item Directory to open **Generate Materials**. Choose 
 
 Generate a **preview**, review the materials and quantities, then choose where the accepted result goes. You can create World items, or use an Item Pile when the optional **Item Piles** module is available.
 
-For creature-specific harvesting, use **Scanner** from the Crafting Core window to analyze the Actor sources configured in the module settings. Review or edit the resulting **Harvest Profiles** as needed. The scanner does not rewrite source creatures.
+For creature-specific harvesting, open **World Setup** and follow its three steps: choose the sources, choose the World's materials, then run **Creature Scan**. Review or edit the result in **Harvest Profiles**, opened from that same step. The scan does not rewrite source creatures.
 
 ## Maintenance and Useful Settings — GM
 
-Open **Game Settings → Crafting Core → Configure Crafting Core** for administrative configuration and maintenance.
+Open **Game Settings → Crafting Core → Configure Crafting Core** to open **World Setup**. It has three steps in order, and each one unlocks the next:
+
+1. **Sources:** choose the Actor compendiums analyzed for harvesting, the Item compendiums used for NPC loot, and how gear an NPC already carries is handled.
+2. **Materials & Products:** choose Curated Items or PHANTYR for this World, and install finished Products and their recipes.
+3. **Creature Scan:** link the creatures in your sources to their materials. You can restore the previous profiles after a new scan.
+
+**Maintenance**, in the same window, has the administrative tools:
 
 - **Resync Sources, Inventories & Culinary:** manually refresh managed material-source information, recognized canonical images, and the native dietary properties/text of recognized Culinary items in existing inventories. It is not an automatic scan on every login.
 - **Organize Equipment Folders:** reorganize managed equipment into the appropriate compendium folders.
 - **Recipe Import / Export:** move recipe definitions between worlds, reviewing missing ingredients and conflicts before importing.
-- **Creature Scanner Sources:** choose which Actor compendiums are analyzed for harvesting.
-- **Token Harvest Settings:** choose how existing creature loot is handled when using the optional harvesting integration.
 
 In the **Catalog**, use **Validate Catalog** to review content or product-source problems. **Restore** is for deliberately restoring a managed content pack; it is not a routine step every time you open a world.
 

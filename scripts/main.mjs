@@ -19,8 +19,12 @@ import { CuratedAlchemyService } from "./services/curated-alchemy-service.mjs";
 import { CuratedEquipmentService } from "./services/curated-equipment-service.mjs";
 import { ProductSourceService } from "./services/product-source-service.mjs";
 import { ContentPackService } from "./services/content-pack-service.mjs";
+import { MaterialCatalogSourceService } from "./services/material-catalog-source-service.mjs";
 import { CatalogAuditService } from "./services/catalog-audit-service.mjs";
 import { CanonicalAssetsMigrationService } from "./services/canonical-assets-migration-service.mjs";
+import { WorldRecordService } from "./services/world-record-service.mjs";
+import { TidySheetService } from "./services/tidy-sheet-service.mjs";
+import { WorldSetupService } from "./services/world-setup-service.mjs";
 import { DowntimeService } from "./services/downtime-service.mjs";
 import { WorkstationAccessService } from "./services/workstation-access-service.mjs";
 import { DowntimeManagerApp } from "./apps/downtime-manager-app.mjs";
@@ -68,6 +72,9 @@ const API = {
   open: openCraftingCore,
   openGenerator: openMaterialGenerator,
   openDowntimeManager,
+  openWorldSetup: step => game.user?.isGM ? CraftingCoreSettingsApp.open(step) : undefined,
+  get worldRecord() { return game.user?.isGM ? WorldRecordService : undefined; },
+  get worldSetup() { return game.user?.isGM ? WorldSetupService : undefined; },
   get downtime() { return game.user?.isGM ? DowntimeService : undefined; },
   crafting: CraftingService,
   knowledge: KnowledgeItemService,
@@ -84,6 +91,7 @@ const API = {
   get curatedEquipment() { return game.user?.isGM ? CuratedEquipmentService : undefined; },
   get materialSources() { return game.user?.isGM ? MaterialSourceService : undefined; },
   get productSources() { return game.user?.isGM ? ProductSourceService : undefined; },
+  get materialCatalogSource() { return game.user?.isGM ? MaterialCatalogSourceService : undefined; },
   get contentPacks() { return game.user?.isGM ? ContentPackService : undefined; },
   get catalogAudit() { return game.user?.isGM ? CatalogAuditService : undefined; }
 };
@@ -110,7 +118,11 @@ Hooks.once("init", () => {
   runInitStep("product source settings", () => ProductSourceService.registerSettings());
   runInitStep("knowledge lifecycle settings", () => KnowledgeItemService.registerSettings());
   runInitStep("material settings", () => MaterialCatalogService.registerSettings());
+  runInitStep("material catalog source setting", () => MaterialCatalogSourceService.registerSettings());
   runInitStep("harvest profile settings", () => HarvestProfileService.registerSettings());
+  runInitStep("World Setup settings", () => WorldSetupService.registerSettings());
+  runInitStep("World record settings", () => WorldRecordService.registerSettings());
+  runInitStep("Tidy 5e Sheets settings", () => TidySheetService.registerSettings());
   runInitStep("gear normalization settings", () => GearNormalizationService.registerSettings());
   runInitStep("curated content settings", () => CuratedContentService.registerSettings());
   runInitStep("curated alchemy settings", () => CuratedAlchemyService.registerSettings());
@@ -122,7 +134,7 @@ Hooks.once("init", () => {
   runInitStep("Crafting Core settings menu", () => game.settings.registerMenu(MODULE_ID, "craftingCoreSettings", {
     name: "Crafting Core",
     label: "Configure Crafting Core",
-    hint: "Configure Creature Scanner sources, Material Source resync, Token Harvest loot handling, and Recipe transfer.",
+    hint: "Set up this World step by step: sources, materials and the creature scan. Also has NPC loot handling, maintenance and Recipe transfer.",
     icon: "fa-solid fa-hammer",
     type: CraftingCoreSettingsApp,
     restricted: true
@@ -153,6 +165,13 @@ Hooks.once("ready", async () => {
   // Opening a World must never recreate deleted Curated content or repopulate Builder drafts.
   const activeGM = game.users?.activeGM ?? game.users?.contents?.find(user => user.active && user.isGM);
   if (game.user?.isGM && (!activeGM || activeGM.id === game.user.id)) {
+    // First of all: what every Character knows before this version touches anything.
+    try {
+      const opened = await WorldRecordService.open();
+      if (opened.recorded) console.info(`${MODULE_TITLE} | World record saved for ${opened.characters} Character(s); previous version: ${opened.previousVersion || "0.7.3 or older, or a new World"}.`);
+    } catch (error) {
+      console.error(`${MODULE_TITLE} | World record could not be saved.`, error);
+    }
     try {
       const purge = await RecipeService.purgeLegacyDraftsOnce(1);
       if (purge.migrated) console.info(`${MODULE_TITLE} | v0.5.10 Draft cleanup complete: ${purge.purged} Recipe Builder draft${purge.purged === 1 ? "" : "s"} removed.`);
@@ -187,6 +206,14 @@ Hooks.once("ready", async () => {
       if (harvestMigration.migrated) console.info(`${MODULE_TITLE} | Migrated legacy Harvest Profile slots to rarity pools.`, harvestMigration);
     } catch (error) {
       console.error(`${MODULE_TITLE} | Harvest Profile rarity-pool migration failed.`, error);
+    }
+
+    try {
+      for (const card of await ContentPackService.statusCards()) if (card.updateAvailable && !card.blocked && await WorldRecordService.announceOnce(card.id, card.version)) {
+        ui.notifications.info(`Crafting Core: an update for the installed ${card.title} pack is available in World Setup. Recipes your characters know are kept.`);
+      }
+    } catch (error) {
+      console.error(`${MODULE_TITLE} | Content pack update check failed.`, error);
     }
   }
 });

@@ -3,7 +3,7 @@
     <div>
       <span class="cc-kicker">GM Tool · Crafting Libraries</span>
       <h1>Crafting Core Catalog</h1>
-      <p>Build your own crafting system or install optional content packs.</p>
+      <p>Build your own crafting system or use the installed packs. Packs are installed in <button type="button" class="cc-inline-link" data-action="open-world-setup">World Setup</button>.</p>
     </div>
     <button type="button" class="cc-secondary-action cc-catalog-validate" data-action="validate-catalog">
       <i class="fa-solid fa-shield-check"></i> Validate Catalog
@@ -16,9 +16,6 @@
     </button>
     <button type="button" class="{{#if isProducts}}active{{/if}}" data-action="catalog-tab" data-catalog-view="products">
       <i class="fa-solid fa-box-open"></i><span>Products</span><small>{{#if isProducts}}{{productCount}}{{/if}}</small>
-    </button>
-    <button type="button" class="{{#if isContentPacks}}active{{/if}}" data-action="catalog-tab" data-catalog-view="packs">
-      <i class="fa-solid fa-layer-group"></i><span>Content Packs</span><small>{{#if isContentPacks}}{{installedPackCount}} / {{totalPackCount}}{{/if}}</small>
     </button>
   </nav>
 
@@ -56,7 +53,7 @@
     <main class="cc-material-catalog">
       <div class="cc-catalog-summary">
         <div><span class="cc-kicker">Installed in this World</span><h2><span data-role="material-visible-count">{{shownCount}}</span> / {{catalogCount}} Materials</h2></div>
-        <p>Only Materials that actually exist in this World are shown here. Optional Hammer content lives under Content Packs.</p>
+        <p>Only Materials that actually exist in this World are shown here. Packs are installed in World Setup.</p>
       </div>
 
       {{#if catalogCount}}
@@ -82,7 +79,7 @@
       </details>
       {{/each}}
       {{else}}
-      <div class="cc-catalog-empty-state"><i class="fa-solid fa-box-open"></i><strong>No Materials installed</strong><p>Create your own Material, register an existing Item, or install a Content Pack.</p></div>
+      <div class="cc-catalog-empty-state"><i class="fa-solid fa-box-open"></i><strong>No Materials installed</strong><p>Create your own Material, register an existing Item, or install a pack in World Setup.</p></div>
       {{/if}}
     </main>
   </div>
@@ -130,41 +127,11 @@
       </details>
       {{/each}}
       {{else}}
-      <div class="cc-catalog-empty-state"><i class="fa-solid fa-box-open"></i><strong>No Products installed</strong><p>Create your own Product, register an existing Item, or install a Content Pack.</p></div>
+      <div class="cc-catalog-empty-state"><i class="fa-solid fa-box-open"></i><strong>No Products installed</strong><p>Create your own Product, register an existing Item, or install a pack in World Setup.</p></div>
       {{/if}}
     </main>
   </div>
 
-  {{else}}
-  <main class="cc-content-packs-view">
-    <div class="cc-catalog-summary">
-      <div><span class="cc-kicker">Optional Content</span><h2>{{installedPackCount}} / {{totalPackCount}} Packs Installed</h2></div>
-      <button type="button" class="cc-primary-action" data-action="install-all-content" {{#if allPacksInstalled}}disabled{{/if}}><i class="fa-solid fa-download"></i> {{#if allPacksInstalled}}All Packs Installed{{else}}Install Missing Packs{{/if}}</button>
-    </div>
-    <div class="cc-content-pack-grid">
-      {{#each contentPacks}}
-      <section class="cc-content-pack-card {{#if installed}}installed{{else}}{{#if needsRestore}}needs-restore{{/if}}{{/if}}">
-        <div class="cc-content-pack-icon"><i class="fa-solid {{icon}}"></i></div>
-        <div class="cc-content-pack-copy">
-          <div class="cc-content-pack-title"><h3>{{title}}</h3><span class="cc-pack-state">{{statusLabel}}</span></div>
-          <p>{{description}}</p>
-          <small>{{detail}}</small>
-        </div>
-        <div class="cc-content-pack-actions">
-          <button type="button" class="{{#if present}}cc-secondary-action{{else}}cc-primary-action{{/if}}" data-action="install-content-pack" data-pack-id="{{id}}" data-pack-title="{{title}}" data-installed="{{present}}" {{#unless canInstall}}disabled{{/unless}}>
-            <i class="fa-solid {{actionIcon}}"></i> {{actionLabel}}
-          </button>
-          {{#if safeDietarySync}}
-          <button type="button" class="cc-secondary-action" data-action="sync-culinary-dietary" title="Update native hydration and nutrition on installed Curated Culinary products and owned copies, without resetting Recipes or customized descriptions.">
-            <i class="fa-solid fa-droplet"></i> Update Nutrition &amp; Hydration
-          </button>
-          {{/if}}
-        </div>
-      </section>
-      {{/each}}
-    </div>
-    <div class="cc-pack-next-step"><i class="fa-solid fa-paw"></i><div><strong>Harvest setup is deliberate</strong><p>After installing Materials, run <strong>Creature Scanner</strong> from the main Crafting Core window when you want to build or refresh bestiary Harvest links. Gathering uses the Materials and biome data that actually exist in this World.</p></div></div>
-  </main>
   {{/if}}
   {{/if}}
 </section>

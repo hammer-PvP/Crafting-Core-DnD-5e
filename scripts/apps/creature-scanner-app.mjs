@@ -1,5 +1,6 @@
 import { MODULE_ID } from "../constants.mjs";
 import { HarvestProfileService } from "../services/harvest-profile-service.mjs";
+import { MaterialCatalogSourceService } from "../services/material-catalog-source-service.mjs";
 import { HarvestProfileEditorApp } from "./harvest-profile-editor-app.mjs";
 import { CraftingCoreSettingsApp } from "./crafting-core-settings-app.mjs";
 
@@ -11,25 +12,32 @@ export class CreatureScannerApp extends HandlebarsApplicationMixin(ApplicationV2
     classes: ["crafting-core", "crafting-core-scanner-app", "standard-form"],
     tag: "form",
     position: { width: 1040, height: 740 },
-    window: { title: "Crafting Core — Creature Scanner", resizable: true }
+    window: { title: "Crafting Core — Harvest Profiles", resizable: true }
   };
 
   static PARTS = {
     main: { template: `modules/${MODULE_ID}/templates/creature-scanner.hbs` }
   };
 
+  static open() {
+    const app = foundry.applications.instances?.get?.(this.DEFAULT_OPTIONS.id) ?? new this();
+    app.render({ force: true });
+    return app;
+  }
+
   filters = { search: "", type: "all" };
   searchDraft = "";
-  scanning = false;
 
   async _prepareContext() {
     const profiles = HarvestProfileService.list();
     const summary = HarvestProfileService.scannerSourceSummary();
+    const catalog = MaterialCatalogSourceService.options().find(option => option.selected);
     const types = [...new Set(profiles.map(profile => profile.creatureType).filter(Boolean))]
       .sort((a, b) => HarvestProfileService.creatureTypeLabel(a).localeCompare(HarvestProfileService.creatureTypeLabel(b), game.i18n.lang));
     const filtered = profiles.filter(profile => this.#matches(profile));
 
     return {
+      catalogLabel: catalog?.label ?? "",
       sourceCount: summary.sourceCount,
       sourcePackCount: summary.packCount,
       sourceLabels: summary.labels,
@@ -44,7 +52,7 @@ export class CreatureScannerApp extends HandlebarsApplicationMixin(ApplicationV2
           ? (profile.essenceSlot.affinities?.length
             ? `Arcane ${profile.essenceSlot.arcaneChance}% / Specific ${profile.essenceSlot.specificChance}% · ${profile.essenceSlot.affinities.map(row => HarvestProfileService.damageTypeLabel(row.type)).join(", ")}`
             : `Arcane ${profile.essenceSlot.arcaneChance}% / Empty ${profile.essenceSlot.emptyChance}%`)
-          : "Essence slot pending reanalysis",
+          : catalog?.id === MaterialCatalogSourceService.SOURCES.PHANTYR ? "" : "Essence slot pending reanalysis",
         pinpointCount: profile.pinpointOverrides?.length ?? 0
       })),
       profileCount: profiles.length,
@@ -53,8 +61,7 @@ export class CreatureScannerApp extends HandlebarsApplicationMixin(ApplicationV2
       typeOptions: [
         { value: "all", label: "All Creature Types", selected: this.filters.type === "all" },
         ...types.map(value => ({ value, label: HarvestProfileService.creatureTypeLabel(value), selected: this.filters.type === value }))
-      ],
-      scanning: this.scanning
+      ]
     };
   }
 
@@ -64,9 +71,8 @@ export class CreatureScannerApp extends HandlebarsApplicationMixin(ApplicationV2
 
     root.querySelector('[data-action="configure-sources"]')?.addEventListener("click", event => {
       event.preventDefault();
-      new CraftingCoreSettingsApp().render({ force: true });
+      CraftingCoreSettingsApp.open();
     });
-    root.querySelector('[data-action="scan-packs"]')?.addEventListener("click", event => this.#scan(event));
 
     search?.addEventListener("input", event => {
       // Keep typing local. Do not rerender the Application on each keystroke.
@@ -105,17 +111,16 @@ export class CreatureScannerApp extends HandlebarsApplicationMixin(ApplicationV2
     root.querySelectorAll('[data-action="reanalyze-profile"]').forEach(button => button.addEventListener("click", event => this.#reanalyze(event, button.dataset.profileId)));
     root.querySelectorAll('[data-action="delete-profile"]').forEach(button => button.addEventListener("click", event => this.#delete(event, button.dataset.profileId)));
 
-    this._ccProfileHook ??= Hooks.on(`${MODULE_ID}.harvestProfilesChanged`, () => {
-      if (!this.scanning) this.render({ force: true });
-    });
-    this._ccSourceHook ??= Hooks.on(`${MODULE_ID}.scannerSourcesChanged`, () => {
-      if (!this.scanning) this.render({ force: true });
-    });
+    this._ccProfileHook ??= Hooks.on(`${MODULE_ID}.harvestProfilesChanged`, () => this.render());
+    this._ccCatalogHook ??= Hooks.on(`${MODULE_ID}.materialCatalogSourceChanged`, () => this.render());
+    this._ccSourceHook ??= Hooks.on(`${MODULE_ID}.scannerSourcesChanged`, () => this.render());
   }
 
   async close(options={}) {
     if (this._ccProfileHook) Hooks.off(`${MODULE_ID}.harvestProfilesChanged`, this._ccProfileHook);
     if (this._ccSourceHook) Hooks.off(`${MODULE_ID}.scannerSourcesChanged`, this._ccSourceHook);
+    if (this._ccCatalogHook) Hooks.off(`${MODULE_ID}.materialCatalogSourceChanged`, this._ccCatalogHook);
+    this._ccCatalogHook = null;
     this._ccProfileHook = null;
     this._ccSourceHook = null;
     return super.close(options);
@@ -135,46 +140,6 @@ export class CreatureScannerApp extends HandlebarsApplicationMixin(ApplicationV2
     if (!search) return true;
     return [profile.name, profile.creatureTypeLabel, profile.subtype, profile.sourcePackLabel, ...(profile.analysis?.anatomy ?? []), ...(profile.essenceSlot?.affinities ?? []).map(row => row.type)]
       .join(" ").toLowerCase().includes(search);
-  }
-
-  #progress(data) {
-    const root = this.element;
-    if (!root) return;
-    const label = root.querySelector("[data-scan-progress-label]");
-    const bar = root.querySelector("[data-scan-progress-bar]");
-    const wrap = root.querySelector("[data-scan-progress]");
-    if (wrap) wrap.hidden = false;
-    const total = Math.max(0, Number(data.total) || 0);
-    const completed = Math.max(0, Number(data.completed) || 0);
-    const percent = total ? Math.round((completed / total) * 100) : 0;
-    if (bar) bar.style.width = `${percent}%`;
-    if (label) label.textContent = total
-      ? `${completed}/${total} Actors · ${data.scanned ?? 0} profiles · ${data.failed ?? 0} failed`
-      : "Reading Compendium indexes…";
-  }
-
-  async #scan(event) {
-    event.preventDefault();
-    if (this.scanning) return;
-    const packs = HarvestProfileService.configuredActorPacks();
-    if (!packs.length) return ui.notifications.warn("Configure at least one Actor source in Game Settings → Crafting Core.");
-    const button = event.currentTarget;
-    button.disabled = true;
-    this.scanning = true;
-    try {
-      const result = await HarvestProfileService.scanPacks(packs.map(pack => pack.collection), { onProgress: data => this.#progress(data) });
-      const message = result.failed
-        ? `Creature scan complete: ${result.scanned} profiles, ${result.failed} failures.`
-        : `Creature scan complete: ${result.scanned} Harvest Profiles.`;
-      result.failed ? ui.notifications.warn(message) : ui.notifications.info(message);
-    } catch (error) {
-      console.error(`${MODULE_ID} | Creature scan failed.`, error);
-      ui.notifications.error(error.message ?? "Crafting Core could not scan the configured sources.");
-    } finally {
-      this.scanning = false;
-      button.disabled = false;
-      this.render({ force: true });
-    }
   }
 
   async #reanalyze(event, id) {

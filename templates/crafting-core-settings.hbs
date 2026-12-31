@@ -1,134 +1,165 @@
-<section class="cc-settings-shell">
-  <header class="cc-settings-header">
-    <i class="fa-solid fa-hammer"></i>
-    <div>
-      <span class="cc-kicker">Game Settings</span>
-      <h1>Crafting Core</h1>
-      <p>Configure scanner sources, NPC loot normalization, and administrative Recipe tools.</p>
+<section class="cc-setup-shell">
+  <nav class="cc-setup-rail" aria-label="World setup">
+    <h1>World Setup</h1>
+    {{#each steps}}
+    <button type="button" class="cc-setup-step {{state}} {{#if current}}current{{/if}}" data-action="setup-step" data-step="{{id}}" {{#if current}}aria-current="step"{{/if}} {{#if locked}}disabled{{/if}}>
+      <span class="cc-setup-mark">{{#if done}}<i class="fa-solid fa-check"></i>{{else}}{{#if locked}}<i class="fa-solid fa-lock"></i>{{else}}{{number}}{{/if}}{{/if}}</span>
+      <span><strong>{{label}}</strong><small>{{detail}}</small></span>
+    </button>
+    {{/each}}
+    <hr>
+    <button type="button" class="cc-setup-step tools {{#if isTools}}current{{/if}}" data-action="setup-step" data-step="tools">
+      <span class="cc-setup-mark"><i class="fa-solid fa-screwdriver-wrench"></i></span>
+      <span><strong>Maintenance</strong><small>Resync, folders, Recipe Transfer</small></span>
+    </button>
+  </nav>
+
+  <div class="cc-setup-main">
+    <div class="cc-setup-content">
+      {{#if isSources}}
+      <header class="cc-setup-heading"><h2>Choose your sources</h2><p>Each list shows only the Compendiums that fit. #1 has the highest priority.</p></header>
+      <div class="cc-setup-columns">
+        <section>
+          <header><h3>Creatures</h3><p>Actor Compendiums with NPCs. The creature scan reads them.</p></header>
+          <div class="cc-setup-list-tools">
+            <span><strong>{{selectedCount}}</strong> selected · {{selectedPackCount}} Compendium{{#unless (eq selectedPackCount 1)}}s{{/unless}}</span>
+            <button type="button" data-action="select-all-sources">Select All</button>
+            <button type="button" data-action="clear-sources">Clear</button>
+          </div>
+          <div class="cc-setup-list">
+            {{#each sources}}
+            <article class="cc-setup-row {{#if selected}}selected{{/if}}">
+              <label><input type="checkbox" name="scanner.source" value="{{id}}" {{#if selected}}checked{{/if}}><span><strong>{{label}}</strong><small>{{detail}} · {{packSummary}}</small></span></label>
+              {{#if selected}}<div class="cc-setup-priority"><b>#{{priority}}</b>
+                <button type="button" data-action="source-up" data-source-id="{{id}}" aria-label="Raise priority of {{label}}" data-tooltip="Higher priority"><i class="fa-solid fa-chevron-up"></i></button>
+                <button type="button" data-action="source-down" data-source-id="{{id}}" aria-label="Lower priority of {{label}}" data-tooltip="Lower priority"><i class="fa-solid fa-chevron-down"></i></button></div>{{/if}}
+            </article>
+            {{else}}
+            <p class="cc-setup-empty">No Compendium with creatures was found. Install or create one, then reopen this window.</p>
+            {{/each}}
+          </div>
+          {{#if hiddenSourceCount}}<button type="button" class="cc-setup-link" data-action="toggle-hidden-sources">{{#if showHiddenSources}}Hide{{else}}Show{{/if}} {{hiddenSourceCount}} without creatures</button>{{/if}}
+        </section>
+
+        <section>
+          <header><h3>Items and Equipment</h3><p>Item Compendiums with physical gear. Used for the loot of NPCs.</p></header>
+          <label class="cc-setup-field"><span>Gear an NPC already carries</span>
+            <select name="normalization.mode">
+              <option value="normalize" {{#if normalizeMode}}selected{{/if}}>Normalize from Compendiums</option>
+              <option value="remove-all" {{#if removeAllMode}}selected{{/if}}>Remove All Existing Items</option>
+              <option value="filter" {{#if filterMode}}selected{{/if}}>Keep Physical Gear / Remove Natural &amp; Features</option>
+              <option value="keep-all" {{#if keepAllMode}}selected{{/if}}>Keep All Existing Items</option>
+            </select>
+          </label>
+          {{#if normalizeMode}}
+          <p class="cc-setup-hint">Each physical item is replaced by its first safe match in the sources below. Items without a match are left out. Harvested materials are always kept.</p>
+          {{#unless normalizationSelectedCount}}<p class="cc-setup-warning" role="alert"><i class="fa-solid fa-triangle-exclamation"></i> No item source is selected, so all gear an NPC carries will be removed from the loot.</p>{{/unless}}
+          <label class="cc-setup-check"><input type="checkbox" name="normalization.firearmsToCrossbows" {{#if firearmsToCrossbows}}checked{{/if}}><span><strong>Convert Firearms to Random Crossbows</strong><small>Optional homebrew</small></span></label>
+          <div class="cc-setup-list-tools">
+            <span><strong>{{normalizationSelectedCount}}</strong> of {{normalizationMaxSources}} selected</span>
+            <button type="button" data-action="clear-normalization">Clear</button>
+          </div>
+          <div class="cc-setup-list">
+            {{#each normalizationSources}}
+            <article class="cc-setup-row {{#if selected}}selected{{/if}}">
+              <label><input type="checkbox" name="normalization.source" value="{{collection}}" {{#if selected}}checked{{/if}} {{#if disabled}}disabled{{/if}}><span title="{{collection}}"><strong>{{packLabel}}</strong><small>{{sourceLabel}}</small></span></label>
+              {{#if selected}}<div class="cc-setup-priority"><b>#{{priority}}</b>
+                <button type="button" data-action="normalization-up" data-collection="{{collection}}" aria-label="Raise priority of {{packLabel}}" data-tooltip="Higher priority"><i class="fa-solid fa-chevron-up"></i></button>
+                <button type="button" data-action="normalization-down" data-collection="{{collection}}" aria-label="Lower priority of {{packLabel}}" data-tooltip="Lower priority"><i class="fa-solid fa-chevron-down"></i></button></div>{{/if}}
+            </article>
+            {{else}}
+            <p class="cc-setup-empty">No Compendium with equipment was found.</p>
+            {{/each}}
+          </div>
+          {{#if hiddenItemCount}}<button type="button" class="cc-setup-link" data-action="toggle-hidden-items">{{#if showHiddenItems}}Hide{{else}}Show{{/if}} {{hiddenItemCount}} without equipment</button>{{/if}}
+          {{else}}
+          <p class="cc-setup-hint">This option does not use item sources.{{#if normalizationSelectedCount}} Your {{normalizationSelectedCount}} selected stay saved.{{/if}}</p>
+          {{/if}}
+        </section>
+      </div>
+      {{/if}}
+
+      {{#if isMaterials}}
+      <header class="cc-setup-heading"><h2>Choose materials and products</h2><p>A World uses Curated Items or PHANTYR, never both. The creature scan and Generate Materials follow this choice.</p></header>
+      <div class="cc-setup-columns">
+        {{#each catalogs}}
+        <section class="cc-setup-catalog {{#if current}}selected{{/if}} {{#unless usable}}unavailable{{/unless}}">
+          <div class="cc-setup-catalog-title"><h3>{{label}}</h3><span class="cc-pack-state">{{statusLabel}}</span></div>
+          <p>{{description}}</p>
+          <p class="cc-setup-count"><strong>{{expected}}</strong> materials{{#if expectedProducts}} · <strong>{{expectedProducts}}</strong> products{{/if}}</p>
+          <p class="cc-setup-hint">{{note}}</p>
+          {{#if current}}<p class="cc-setup-inuse"><i class="fa-solid fa-circle-check"></i> In use in this World</p>{{/if}}
+          {{#if action}}<button type="button" class="cc-primary-action" data-action="use-catalog" data-catalog="{{id}}" data-install="{{install}}" {{#unless usable}}disabled{{/unless}}>{{action}}</button>{{/if}}
+          {{#if restore}}<button type="button" class="cc-setup-link" data-action="install-product-pack" data-pack-id="{{restore.id}}" data-pack-title="{{restore.title}}" data-present="true">{{restore.label}}</button>{{/if}}
+          {{#if withoutInstall}}<button type="button" class="cc-setup-link" data-action="use-catalog" data-catalog="{{id}}" data-install="false">Use only my own materials</button>{{/if}}
+        </section>
+        {{/each}}
+      </div>
+      <p class="cc-setup-hint">{{ownMaterialsNote}}</p>
+      {{#if materialsMissing}}<p class="cc-setup-warning" role="alert"><i class="fa-solid fa-triangle-exclamation"></i> This World has no creature materials for the chosen catalog yet. Install it, or create your own, to unlock the scan.</p>{{/if}}
+      {{#if productPacks}}
+      <section class="cc-setup-products">
+        <div class="cc-setup-inline"><h3>Finished Products <small>Optional</small></h3>
+          <div class="cc-setup-inline">{{#if showInstallMissing}}<button type="button" data-action="install-missing-packs"><i class="fa-solid fa-download"></i> Install All Missing</button>{{/if}}</div></div>
+        <p class="cc-setup-hint">{{#if productsFromCatalog}}PHANTYR items come with the catalog above. {{/if}}What characters craft, with its recipes. Products are kept in the World Compendium <strong>Crafting Core — Products</strong>, so vendor modules can use it as a source.</p>
+        {{#each productPacks}}
+        <div class="cc-setup-tool"><span><strong><i class="fa-solid {{icon}}"></i> {{title}}</strong><small>{{detail}}</small>{{#if note}}<small>{{note}}</small>{{/if}}</span>
+          <div class="cc-setup-pack-actions">
+            <em class="cc-pack-state">{{statusLabel}}</em>
+            {{#if safeDietarySync}}<button type="button" data-action="sync-culinary-dietary" data-tooltip="Update native hydration and nutrition on installed Culinary products and owned copies, without resetting Recipes or customized descriptions."><i class="fa-solid fa-droplet"></i> Update Nutrition &amp; Hydration</button>{{/if}}
+            {{#if offered}}<button type="button" data-action="install-product-pack" data-pack-id="{{id}}" data-pack-title="{{title}}" data-present="{{present}}" data-installs-materials="{{installsMaterials}}" {{#unless canInstall}}disabled{{/unless}}><i class="fa-solid {{actionIcon}}"></i> {{actionLabel}}</button>{{/if}}
+          </div></div>
+        {{/each}}
+      </section>
+      {{/if}}
+      <div class="cc-setup-inline"><span>See, create or edit this World's Materials and Products.</span><button type="button" data-action="open-catalog"><i class="fa-solid fa-boxes-stacked"></i> Open Catalog</button></div>
+      {{/if}}
+
+      {{#if isScan}}
+      <header class="cc-setup-heading"><h2>Scan creatures</h2><p>Links each creature in your sources to the materials it can drop. The original Actors are not changed.</p></header>
+      <div class="cc-setup-columns facts">
+        <p><small>Creature sources</small><strong>{{sourceSummary}}</strong></p>
+        <p><small>Materials</small><strong>{{catalogLabel}}</strong></p>
+      </div>
+      {{#if scanNotice}}<p class="cc-setup-warning" role="status"><i class="fa-solid fa-circle-info"></i> {{scanNotice}}</p>{{/if}}
+      <div class="cc-setup-actions">
+        <button type="button" class="cc-primary-action" data-action="scan-packs"><i class="fa-solid fa-wand-magic-sparkles"></i> {{#if setup.scanned}}Scan Again{{else}}Scan Creatures{{/if}}</button>
+        {{#if backup}}<button type="button" data-action="restore-profiles"><i class="fa-solid fa-clock-rotate-left"></i> Restore {{backup.count}} Previous Profiles</button>{{/if}}
+      </div>
+      <div class="cc-scan-progress" data-scan-progress hidden><div><span data-scan-progress-bar></span></div><small data-scan-progress-label role="status">Reading Compendium indexes…</small></div>
+      <section class="cc-setup-results">
+        <div class="cc-setup-inline"><h3>Harvest Profiles</h3><button type="button" data-action="open-profiles"><i class="fa-solid fa-pen"></i> Review and Edit</button></div>
+        <div class="cc-setup-figures">
+          <p><strong>{{setup.profileCount}}</strong>stored for this catalog</p>
+          {{#if setup.lastScan}}
+          <p><strong>{{setup.lastScan.unmatched}}</strong>without materials in the last scan</p>
+          <p><strong>{{setup.lastScan.failed}}</strong>could not be read</p>
+          {{/if}}
+        </div>
+      </section>
+      {{/if}}
+
+      {{#if isTools}}
+      <header class="cc-setup-heading"><h2>Maintenance</h2><p>These run only when you click. Nothing here is needed to set up a World.</p></header>
+      <div class="cc-setup-tool"><span><strong>Check Known Recipes</strong><small>Compare what each Character knows now with what they knew when this version first opened the World. It only reads.</small></span><button type="button" data-action="check-recipes"><i class="fa-solid fa-list-check"></i> Check</button></div>
+      {{#if draftBackupCount}}<div class="cc-setup-tool"><span><strong>Restore Recipe Drafts</strong><small>{{draftBackupCount}} Recipe draft(s) from an old version were set aside. Bring back the ones that are missing.</small></span><button type="button" data-action="restore-drafts"><i class="fa-solid fa-clock-rotate-left"></i> Restore</button></div>{{/if}}
+      {{#if tidyPending}}<div class="cc-setup-tool"><span><strong>Add Crafting Tab to Tidy 5e Sheets</strong><small>{{tidyPending}} customized tab layout(s) do not show the Crafting tab. Add it as the last tab. The chosen tabs and their order stay.</small></span><button type="button" data-action="add-tidy-tab"><i class="fa-solid fa-hammer"></i> Add Tab</button></div>{{/if}}
+      <div class="cc-setup-tool"><span><strong>Resync Sources, Inventories &amp; Culinary</strong><small>Rebuild Material → Creature links from the Harvest Profiles, then sync canonical icons and sources into Character, vehicle, World Item and unlinked-token inventories. {{materialSources.linkedMaterials}} linked Materials · {{materialSources.creatureLinks}} Actor links.</small></span><button type="button" data-action="resync-material-sources"><i class="fa-solid fa-arrows-rotate"></i> Resync</button></div>
+      <div class="cc-setup-tool"><span><strong>Organize Equipment Folders</strong><small>Sort installed Equipment Products and Blueprints into Simple/Martial, Melee/Ranged, Light/Medium/Heavy and Shields. No Items are recreated.</small></span><button type="button" data-action="organize-equipment"><i class="fa-solid fa-folder-tree"></i> Organize</button></div>
+      <div class="cc-setup-tool"><span><strong>Organize Materials</strong><small>Put the Curated Items folders under one folder and the materials you created in My Materials. Nothing leaves the Compendium, so recipes keep working.</small></span><button type="button" data-action="organize-materials"><i class="fa-solid fa-folder-tree"></i> Organize</button></div>
+      <div class="cc-setup-tool"><span><strong>Remove Empty Folders</strong><small>Delete the folders Crafting Core created that hold nothing. Folders you created stay.</small></span><button type="button" data-action="remove-empty-folders"><i class="fa-solid fa-folder-minus"></i> Clean Up</button></div>
+      <div class="cc-setup-tool"><span><strong>Import Recipes</strong><small>Review a Crafting Core Recipe bundle before adding it to this World. Nothing is published automatically.</small></span><button type="button" data-action="open-recipe-import"><i class="fa-solid fa-file-import"></i> Import</button></div>
+      <div class="cc-setup-tool"><span><strong>Export Recipes</strong><small>Save selected Builder Recipes with their Result Items to use in another World.</small></span><button type="button" data-action="open-recipe-export"><i class="fa-solid fa-file-arrow-down"></i> Export</button></div>
+      {{/if}}
     </div>
-  </header>
 
-  <div class="cc-settings-body">
-    <section class="cc-form-card cc-settings-source-card">
-      <div class="cc-card-heading cc-settings-compact-heading">
-        <div><span class="cc-kicker">Creature Scanner</span><h3>Actor Sources & Priority</h3></div>
-        <small><strong>{{selectedCount}}</strong> sources · <strong>{{selectedPackCount}}</strong> Actor packs</small>
-      </div>
-      <div class="cc-settings-inline-tools">
-        <p class="cc-settings-hint">Select Actor sources once; higher selected entries have higher priority.</p>
-        <div class="cc-settings-source-actions">
-          <button type="button" data-action="select-all-sources"><i class="fa-solid fa-check-double"></i> Select All</button>
-          <button type="button" data-action="clear-sources"><i class="fa-solid fa-xmark"></i> Clear</button>
-        </div>
-      </div>
-      <div class="cc-settings-source-list">
-        {{#each sources}}
-        <article class="cc-settings-source-row {{#if selected}}selected{{/if}}">
-          <label>
-            <input type="checkbox" name="scanner.source" value="{{id}}" {{#if selected}}checked{{/if}}>
-            <span>
-              <strong>{{label}}</strong>
-              <small>{{detail}} · {{packCount}} Actor pack{{#unless (eq packCount 1)}}s{{/unless}}{{#if packSummary}} · {{packSummary}}{{/if}}</small>
-            </span>
-          </label>
-          <div class="cc-settings-source-priority">
-            {{#if selected}}<strong>#{{priority}}</strong>{{else}}<span>—</span>{{/if}}
-            <button type="button" data-action="source-up" data-source-id="{{id}}" {{#unless selected}}disabled{{/unless}} data-tooltip="Higher priority"><i class="fa-solid fa-chevron-up"></i></button>
-            <button type="button" data-action="source-down" data-source-id="{{id}}" {{#unless selected}}disabled{{/unless}} data-tooltip="Lower priority"><i class="fa-solid fa-chevron-down"></i></button>
-          </div>
-        </article>
-        {{else}}
-        <div class="cc-scanner-empty"><i class="fa-solid fa-book"></i><strong>No compatible Actor sources found.</strong><span>Install or create an Actor Compendium, then reopen this menu.</span></div>
-        {{/each}}
-      </div>
-    </section>
-
-    <section class="cc-form-card cc-settings-source-card cc-normalization-card">
-      <div class="cc-card-heading cc-settings-compact-heading">
-        <div><span class="cc-kicker">Token Harvest</span><h3>Existing NPC Loot</h3></div>
-        <small><strong>{{normalizationSelectedCount}}</strong> / {{normalizationMaxSources}} normalization packs</small>
-      </div>
-
-      <div class="cc-normalization-mode-row">
-        <label>
-          <span>Loot Handling</span>
-          <select name="normalization.mode">
-            <option value="normalize" {{#if normalizeMode}}selected{{/if}}>Normalize from Compendiums</option>
-            <option value="remove-all" {{#if removeAllMode}}selected{{/if}}>Remove All Existing Items</option>
-            <option value="filter" {{#if filterMode}}selected{{/if}}>Keep Physical Gear / Remove Natural & Features</option>
-            <option value="keep-all" {{#if keepAllMode}}selected{{/if}}>Keep All Existing Items</option>
-          </select>
-        </label>
-        <p class="cc-settings-hint">Normalize replaces physical candidates with the first safe base match below. Unmatched items are deleted; generated Harvest, Essence, and Pinpoints are kept.</p>
-      </div>
-
-      <div class="cc-normalization-homebrew">
-        <label class="cc-homebrew-toggle">
-          <input type="checkbox" name="normalization.firearmsToCrossbows" {{#if firearmsToCrossbows}}checked{{/if}}>
-          <span><strong>Convert Firearms to Random Crossbows</strong><small>Optional Homebrew · applies only to Normalize from Compendiums.</small></span>
-        </label>
-      </div>
-
-      <div class="cc-settings-inline-tools">
-        <span class="cc-normalization-limit"><i class="fa-solid fa-arrow-down-1-9"></i> Priority top to bottom · max {{normalizationMaxSources}}</span>
-        <div class="cc-settings-source-actions"><button type="button" data-action="clear-normalization"><i class="fa-solid fa-xmark"></i> Clear Sources</button></div>
-      </div>
-
-      <div class="cc-settings-source-list cc-normalization-source-list">
-        {{#each normalizationSources}}
-        <article class="cc-settings-source-row {{#if selected}}selected{{/if}}">
-          <label>
-            <input type="checkbox" name="normalization.source" value="{{collection}}" {{#if selected}}checked{{/if}} {{#if disabled}}disabled{{/if}}>
-            <span title="{{collection}}"><strong>{{sourceLabel}}</strong><small>{{packLabel}}</small></span>
-          </label>
-          <div class="cc-settings-source-priority">
-            {{#if selected}}<strong>#{{priority}}</strong>{{else}}<span>—</span>{{/if}}
-            <button type="button" data-action="normalization-up" data-collection="{{collection}}" {{#unless selected}}disabled{{/unless}} data-tooltip="Higher priority"><i class="fa-solid fa-chevron-up"></i></button>
-            <button type="button" data-action="normalization-down" data-collection="{{collection}}" {{#unless selected}}disabled{{/unless}} data-tooltip="Lower priority"><i class="fa-solid fa-chevron-down"></i></button>
-          </div>
-        </article>
-        {{else}}
-        <div class="cc-scanner-empty"><i class="fa-solid fa-box-archive"></i><strong>No compatible Item Compendiums found.</strong><span>Normalization will remove unmatched NPC items and keep generated Crafting Core loot.</span></div>
-        {{/each}}
-      </div>
-    </section>
-
-    <section class="cc-form-card cc-settings-admin-card cc-material-sources-admin">
-      <div class="cc-card-heading cc-settings-compact-heading">
-        <div><span class="cc-kicker">Materials</span><h3>Material Sources</h3></div>
-        <small><strong>{{materialSources.linkedMaterials}}</strong> linked Materials · <strong>{{materialSources.creatureLinks}}</strong> Actor links</small>
-      </div>
-      <div class="cc-settings-admin-row">
-        <p>Rebuild Material → Creature sources from the existing Harvest Profiles, then sync canonical icons and generated Material Sources into Character, vehicle, World Item, and unlinked-token inventories. This runs <strong>only when the GM clicks</strong>; it never scans on startup.</p>
-        <div class="cc-settings-admin-actions">
-          <button type="button" data-action="resync-material-sources"><i class="fa-solid fa-arrows-rotate"></i> Resync Sources, Inventories &amp; Culinary</button>
-        </div>
-      </div>
-      <div class="cc-settings-admin-row">
-        <p>Organize existing curated Equipment Products and Blueprints into Simple/Martial, Melee/Ranged, Light/Medium/Heavy and Shields. Folder changes only; no Items are recreated.</p>
-        <div class="cc-settings-admin-actions">
-          <button type="button" data-action="organize-equipment"><i class="fa-solid fa-folder-tree"></i> Organize Equipment Folders</button>
-        </div>
-      </div>
-    </section>
-
-    <section class="cc-form-card cc-settings-admin-card">
-      <div class="cc-card-heading cc-settings-compact-heading">
-        <div><span class="cc-kicker">Administration</span><h3>Recipe Transfer</h3></div>
-        <small>Move custom Recipes between Foundry Worlds.</small>
-      </div>
-      <div class="cc-settings-admin-row">
-        <p>Export selected Builder Recipes with their Result Item snapshots, or review and import a Crafting Core Recipe bundle into this World.</p>
-        <div class="cc-settings-admin-actions">
-          <button type="button" data-action="open-recipe-import"><i class="fa-solid fa-file-import"></i> Import Recipes</button>
-          <button type="button" data-action="open-recipe-export"><i class="fa-solid fa-file-arrow-down"></i> Export Recipes</button>
-        </div>
-      </div>
-    </section>
+    {{#if isSources}}
+    <footer class="cc-setup-footer"><span>{{#if selectedCount}}Item sources are optional.{{else}}Choose at least one creature source to continue.{{/if}}</span>
+      <div><button type="button" data-action="save-settings"><i class="fa-solid fa-floppy-disk"></i> Save</button><button type="button" class="cc-primary-action" data-action="save-next" {{#unless selectedCount}}disabled{{/unless}}>Save and Continue</button></div></footer>
+    {{/if}}
+    {{#if isMaterials}}
+    <footer class="cc-setup-footer"><span>{{#if setup.canScan}}Changing the catalog never starts a scan.{{else}}Choose and install a catalog to unlock the scan.{{/if}}</span>
+      <div><button type="button" class="cc-primary-action" data-action="setup-step" data-step="scan" {{#unless setup.canScan}}disabled{{/unless}}>Go to Scan</button></div></footer>
+    {{/if}}
   </div>
-
-  <footer class="cc-settings-footer">
-    <span class="cc-note"><i class="fa-solid fa-circle-info"></i> Material Sources are derived from Harvest Profiles and can always be rebuilt. Recipe transfer is reviewed before import and never publishes automatically.</span>
-    <button type="button" class="cc-primary-action" data-action="save-settings"><i class="fa-solid fa-floppy-disk"></i> Save</button>
-  </footer>
 </section>

@@ -145,13 +145,52 @@ export class ProductSourceService {
     })}`;
   }
 
+  /** What the GM can see and edit in an Item, without the bookkeeping Foundry and Crafting Core add. */
+  static #editableFingerprint(itemOrData) {
+    const raw = normalizeItemSourceForDnd5e6(clone(itemOrData.toObject?.(true) ?? itemOrData));
+    const system = clone(raw?.system ?? {});
+    for (const key of ["quantity", "equipped", "attuned", "container", "identifier"]) delete system[key];
+    if (system.uses && typeof system.uses === "object") delete system.uses.spent;
+    const effects = valuesOf(clone(raw?.effects ?? [])).map(effect => { delete effect._stats; delete effect.origin; return effect; });
+    const flags = clone(raw?.flags ?? {});
+    delete flags[MODULE_ID];
+    delete flags.core;
+    return hashValue({ name: raw?.name, img: raw?.img, type: raw?.type, system, effects, flags });
+  }
+
+  static #isPackCopy(item) {
+    return Boolean(item?.getFlag?.(MODULE_ID, FLAGS.PRODUCT_MIRROR)
+      && item.getFlag(MODULE_ID, FLAGS.CONTENT_PACK_ID)
+      && !item.getFlag(MODULE_ID, FLAGS.CURATED));
+  }
+
+  /**
+   * True when the GM edited this World's copy of a Content Pack Product. That copy then replaces the
+   * module's Item. Copies of the GM's own external Items are not covered: their source stays in charge.
+   */
+  static isCustomizedCopy(fallback, source) {
+    if (!source || !this.#isPackCopy(fallback) || fallback.uuid === source.uuid) return false;
+    const current = this.#editableFingerprint(fallback);
+    if (current === this.#editableFingerprint(source)) return false;
+    const written = String(fallback.getFlag(MODULE_ID, FLAGS.PRODUCT_COPY_FINGERPRINT) ?? "");
+    if (written) return current !== written;
+    // Copies from before the fingerprint existed: comparable only while the source is the one they were copied from.
+    return String(fallback.getFlag(MODULE_ID, FLAGS.PRODUCT_SOURCE_FINGERPRINT) ?? "") === this.contentFingerprint(source);
+  }
+
+  /** The Item a GM should open to change what this Recipe creates. */
+  static async editableItem(result) {
+    const fallback = await safeFromUuid(result?.fallbackUuid);
+    if (this.#isPackCopy(fallback)) return fallback;
+    return (await this.resolveResult(result)).item ?? null;
+  }
+
   static productsPack() {
     return CompendiumService.findWorldPack(PRODUCTS_PACK_NAME);
   }
 
   static async ensureProductsPack() {
     const pack = await CompendiumService.ensureWorldItemPack({ name: PRODUCTS_PACK_NAME, label: PRODUCTS_PACK_LABEL });
-    await CompendiumService.ensurePackFolders(pack, [{ key: WORLD_FOLDER_KEY, name: WORLD_FOLDER_NAME }, { key: LINKED_FOLDER_KEY, name: LINKED_FOLDER_NAME }]);
     return pack;
   }
 
@@ -230,7 +269,7 @@ export class ProductSourceService {
     const wasLocked = Boolean(pack.locked);
     if (wasLocked) await pack.configure({ locked: false });
     try {
-      const folders = await CompendiumService.ensurePackFolders(pack, [{ key: WORLD_FOLDER_KEY, name: WORLD_FOLDER_NAME }, { key: LINKED_FOLDER_KEY, name: LINKED_FOLDER_NAME }]);
+      const folders = await CompendiumService.ensurePackFolders(pack, [{ key: WORLD_FOLDER_KEY, name: WORLD_FOLDER_NAME }]);
       const productId = `world-product-${foundry.utils.randomID(16)}`;
       const data = {
         name, type: "loot", img: "icons/svg/item-bag.svg", folder: folders.get(WORLD_FOLDER_KEY)?.id ?? null,
@@ -259,7 +298,7 @@ export class ProductSourceService {
     return fallback ?? item;
   }
 
-  static async referenceForItem(item, quantity=1) {
+  static async referenceForItem(item, quantity=1, { contentPackId="", folderId=null }={}) {
     if (!(item instanceof Item)) throw new Error("Crafting Core could not resolve the Product Item.");
 
     if (item.pack === PRODUCTS_PACK_ID) {
@@ -272,8 +311,30 @@ export class ProductSourceService {
     }
 
     const sourceUuid = String(item.uuid ?? "");
-    const fallback = await this.#ensureMirror(item, { sourceUuid });
+    const fallback = await this.#ensureMirror(item, { sourceUuid, folderId });
+    if (contentPackId) await this.#assignMirrorToPack(fallback, { source: item, contentPackId, folderId });
     return this.#referenceFrom(item, fallback, quantity, STATUS.SYNCED);
+  }
+
+  /** Marks a mirror as part of a Content Pack. It leaves the generic folder, but a folder chosen by the GM is kept. */
+  static async #assignMirrorToPack(fallback, { source, contentPackId, folderId }) {
+    const assigned = String(fallback.getFlag(MODULE_ID, FLAGS.CONTENT_PACK_ID) ?? "") === contentPackId;
+    if (assigned && fallback.getFlag(MODULE_ID, FLAGS.PRODUCT_COPY_FINGERPRINT)) return;
+    const pack = game.packs.get(fallback.pack);
+    // An already edited copy is measured against its source, so the edit stays recognized.
+    const written = this.#editableFingerprint(assigned && this.isCustomizedCopy(fallback, source) ? source : fallback);
+    const current = String(fallback.folder?.id ?? fallback.folder ?? "");
+    const generic = (pack?.folders?.contents ?? []).find(folder => folder.name === LINKED_FOLDER_NAME && !folder.folder);
+    const update = {
+      [`flags.${MODULE_ID}.${FLAGS.CONTENT_PACK_ID}`]: contentPackId,
+      [`flags.${MODULE_ID}.${FLAGS.CONTENT_ORIGIN}`]: "pack",
+      [`flags.${MODULE_ID}.${FLAGS.PRODUCT_COPY_FINGERPRINT}`]: written
+    };
+    if (!assigned && folderId && (!current || current === generic?.id)) update.folder = folderId;
+    const wasLocked = Boolean(pack?.locked);
+    if (wasLocked) await pack.configure({ locked: false });
+    try { await fallback.update(update, { render: false }); }
+    finally { if (wasLocked) await pack.configure({ locked: true }); }
   }
 
   static async ensureRecipeResult(recipe) {
@@ -305,6 +366,9 @@ export class ProductSourceService {
     const identityChanged = Boolean(source && storedIdentity && currentIdentity && storedIdentity !== currentIdentity);
     const needsReview = String(normalized.syncStatus) === STATUS.NEEDS_REVIEW || identityChanged;
 
+    if (source && !needsReview && this.isCustomizedCopy(fallback, source)) {
+      return { item: fallback, data: this.#snapshotData(fallback), uuid: fallback.uuid, usedFallback: true, status: STATUS.SYNCED };
+    }
     if (source && !needsReview) {
       return { item: source, data: this.#snapshotData(source), uuid: source.uuid, usedFallback: false, status: String(normalized.syncStatus || STATUS.SYNCED) };
     }
@@ -428,7 +492,7 @@ export class ProductSourceService {
     }
     if (fallback && fallback.uuid !== source.uuid) {
       const fallbackFingerprint = String(fallback.getFlag?.(MODULE_ID, FLAGS.PRODUCT_SOURCE_FINGERPRINT) ?? storedContent);
-      if (!fallbackFingerprint || fallbackFingerprint !== currentContent) {
+      if ((!fallbackFingerprint || fallbackFingerprint !== currentContent) && !this.isCustomizedCopy(fallback, source)) {
         fallback = await this.#updateMirror(fallback, source, {
           sourceUuid: next.sourceUuid || source.uuid,
           status: STATUS.UPDATED,
@@ -580,7 +644,7 @@ export class ProductSourceService {
     return next;
   }
 
-  static async #ensureMirror(source, { sourceUuid="" }={}) {
+  static async #ensureMirror(source, { sourceUuid="", folderId=null }={}) {
     if (!(source instanceof Item)) return null;
     if (source.pack === PRODUCTS_PACK_ID) return source;
     const pack = await this.ensureProductsPack();
@@ -602,7 +666,7 @@ export class ProductSourceService {
         return existing;
       }
       const storedContent = String(existing.getFlag(MODULE_ID, FLAGS.PRODUCT_SOURCE_FINGERPRINT) ?? "");
-      if (storedContent !== currentContent) return this.#updateMirror(existing, source, {
+      if (storedContent !== currentContent && !this.isCustomizedCopy(existing, source)) return this.#updateMirror(existing, source, {
         sourceUuid: wanted,
         sourceFingerprint: currentContent,
         identityFingerprint: currentIdentity,
@@ -618,9 +682,11 @@ export class ProductSourceService {
       return existing;
     }
 
-    const folders = await CompendiumService.ensurePackFolders(pack, [{ key: LINKED_FOLDER_KEY, name: LINKED_FOLDER_NAME }]);
-    const folder = folders.get(LINKED_FOLDER_KEY) ?? null;
-    const data = this.#mirrorSourceData(source, { folderId: folder?.id ?? null });
+    if (!folderId) {
+      const folders = await CompendiumService.ensurePackFolders(pack, [{ key: LINKED_FOLDER_KEY, name: LINKED_FOLDER_NAME }]);
+      folderId = folders.get(LINKED_FOLDER_KEY)?.id ?? null;
+    }
+    const data = this.#mirrorSourceData(source, { folderId });
     data.flags ??= {};
     data.flags[MODULE_ID] = {
       ...(data.flags[MODULE_ID] ?? {}),
@@ -727,6 +793,7 @@ export class ProductSourceService {
       return this.#updateCuratedMirror(fallback, source, { sourceUuid, status, identityFingerprint, sourceFingerprint });
     }
 
+    const contentPackId = String(fallback.getFlag?.(MODULE_ID, FLAGS.CONTENT_PACK_ID) ?? "");
     const pack = game.packs.get(fallback.pack);
     if (!pack) return fallback;
     const data = this.#mirrorSourceData(source, { folderId: fallback.folder?.id ?? fallback.folder ?? null });
@@ -744,8 +811,8 @@ export class ProductSourceService {
       [FLAGS.PRODUCT_IDENTITY_FINGERPRINT]: identityFingerprint,
       [FLAGS.PRODUCT_SYNC_STATUS]: status,
       [FLAGS.PRODUCT_SYNCED_AT]: Date.now(),
-      [FLAGS.CONTENT_PACK_ID]: "",
-      [FLAGS.CONTENT_ORIGIN]: "external"
+      [FLAGS.CONTENT_PACK_ID]: contentPackId,
+      [FLAGS.CONTENT_ORIGIN]: contentPackId ? "pack" : "external"
     };
 
     const ItemClass = CONFIG.Item.documentClass ?? Item.implementation ?? Item;
@@ -761,6 +828,7 @@ export class ProductSourceService {
         keepId: true
       });
       if (!created) throw new Error(`Crafting Core could not refresh fallback Product ${source.name}.`);
+      if (contentPackId) await created.update({ [`flags.${MODULE_ID}.${FLAGS.PRODUCT_COPY_FINGERPRINT}`]: this.#editableFingerprint(created) }, { render: false });
       return await pack.getDocument(created.id) ?? created;
     } finally {
       if (wasLocked) await pack.configure({ locked: true });

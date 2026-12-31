@@ -3,7 +3,8 @@
   <div class="cc-profession-layout">
     <aside class="cc-profession-recipes">
       <div class="cc-profession-title"><i class="fa-solid fa-hammer"></i><div><strong>Crafting</strong><small>Known Recipes</small></div></div>
-      <div class="cc-profession-recipe-list">
+      <input type="search" class="cc-profession-search" data-recipe-search placeholder="Search recipes" aria-label="Search known recipes" value="{{craftingCore.recipeSearch}}">
+      <div class="cc-profession-recipe-list" data-recipe-list data-tidy-track-scroll-y>
         {{#each craftingCore.recipes}}
         <button type="button" class="cc-profession-recipe {{#if selected}}selected{{/if}} {{#if active}}active-project{{/if}}" data-action="select-recipe" data-recipe-id="{{id}}">
           <img src="{{img}}" alt="">
@@ -11,10 +12,11 @@
           {{#if playerVisibility.craftCount}}<span class="cc-profession-count">{{craftCount}}×</span>{{else}}<span></span>{{/if}}
         </button>
         {{/each}}
+        <p class="cc-profession-no-match" data-recipe-no-match hidden>No recipe matches.</p>
       </div>
     </aside>
 
-    <main class="cc-profession-detail">
+    <main class="cc-profession-detail" data-tidy-track-scroll-y>
       {{#if craftingCore.timedJob}}
       <div class="cc-active-timed-banner">
         <span><i class="fa-solid fa-hourglass-half"></i> Crafting in progress: <strong>{{craftingCore.timedJob.recipeName}}</strong></span>
