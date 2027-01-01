@@ -1,0 +1,404 @@
+<section class="cc-shell">
+  <aside class="cc-sidebar">
+    <header class="cc-app-header">
+      <i class="fa-solid fa-hammer"></i>
+      <div>
+        <span class="cc-kicker">GM Tool</span>
+        <h1>Crafting Core</h1>
+        <p>Draft privately. Publish deliberately.</p>
+      </div>
+    </header>
+
+    <div class="cc-workspace-tabs">
+      <button type="button" class="{{#if (eq activeView "drafts")}}active{{/if}}" data-action="show-drafts"><i class="fa-solid fa-pen-ruler"></i><span>Drafts</span><small>{{recipeCount}}</small></button>
+      <button type="button" class="{{#if (eq activeView "knowledge")}}active{{/if}}" data-action="show-knowledge-base"><i class="fa-solid fa-book-bookmark"></i><span>Knowledge Base</span><small>{{publishedCount}}</small></button>
+    </div>
+
+    <div class="cc-setup-banner" data-setup-banner {{#unless setup}}hidden{{/unless}}><span><strong data-setup-title>{{setup.title}}</strong><span data-setup-next>{{setup.next}}</span></span><button type="button" data-action="open-world-setup">Open World Setup</button></div>
+    {{#if (eq activeView "drafts")}}
+    <button type="button" class="cc-new-recipe" data-action="new-recipe"><i class="fa-solid fa-plus"></i> New Recipe Draft</button>
+    {{else}}
+    <div class="cc-knowledge-authority-note"><i class="fa-solid fa-database"></i><span><strong>Learn Sources is authoritative.</strong><small>This view manages the published Compendium directly.</small></span></div>
+    {{/if}}
+
+    <div class="cc-sidebar-tools">
+      <button type="button" class="cc-materials-launch" data-action="open-learn-sources" data-tooltip="Open the Compendium of published Recipes"><i class="fa-solid fa-book"></i><span>Learn Sources</span></button>
+      <button type="button" class="cc-materials-launch cc-generator-launch" data-action="open-material-generator"><i class="fa-solid fa-dice-d20"></i><span>Generate</span></button>
+    </div>
+    <button type="button" class="cc-setup-link cc-setup-entry" data-action="open-world-setup"><i class="fa-solid fa-list-check"></i> World Setup</button>
+
+    {{#if (eq activeView "drafts")}}
+    <div class="cc-sidebar-section-label"><span>Builder Drafts</span><small data-list-count>{{recipeCount}}</small></div>
+    <input type="search" class="cc-list-search" data-list-search value="{{listSearch}}" placeholder="Search recipes" aria-label="Search recipes">
+    <nav class="cc-recipe-list">
+      {{#each recipes}}
+      <button type="button" class="cc-recipe-nav {{#if selected}}active{{/if}}" data-recipe-id="{{id}}" data-search="{{searchText}}">
+        <img src="{{img}}" alt="">
+        <span><strong>{{name}}</strong><small>{{publicationStatus}} · {{#if (eq craftingMode "project")}}{{project.requiredWork}} h{{else}}{{craftingSeconds}} sec{{/if}}</small></span>
+      </button>
+      {{else}}
+      <div class="cc-empty-sidebar"><i class="fa-solid fa-scroll"></i><span>No Recipe Builder drafts.</span></div>
+      {{/each}}
+      <p class="cc-list-no-match" data-list-no-match hidden>No recipe matches this search.</p>
+    </nav>
+    {{else}}
+    {{#if hiddenPublishedCount}}<p class="cc-hidden-recipes"><i class="fa-solid fa-eye-slash"></i> {{hiddenPublishedCount}} recipes made with {{hiddenCatalogLabel}} materials are not listed, because this World doesn't use that catalog. Nothing was deleted.</p>{{/if}}
+    <div class="cc-sidebar-section-label"><span>Published Knowledge</span><small data-list-count>{{publishedCount}}</small></div>
+    <input type="search" class="cc-list-search" data-list-search value="{{listSearch}}" placeholder="Search recipes" aria-label="Search recipes">
+    <nav class="cc-recipe-list">
+      {{#each publishedSources}}
+      <button type="button" class="cc-recipe-nav cc-published-nav {{#if selected}}active{{/if}}" data-published-recipe-id="{{recipeId}}" data-search="{{searchText}}">
+        <img src="{{img}}" alt="">
+        <span><strong>{{name}}</strong><small>{{sourceType}} · {{#if customized}}Customized · {{/if}}{{draftStatus}}</small></span>
+      </button>
+      {{else}}
+      <div class="cc-empty-sidebar"><i class="fa-solid fa-book-open"></i><span>No published Knowledge Sources.</span></div>
+      {{/each}}
+      <p class="cc-list-no-match" data-list-no-match hidden>No recipe matches this search.</p>
+    </nav>
+    {{/if}}
+  </aside>
+
+  <main class="cc-main">
+    {{#if (eq activeView "drafts")}}
+    <div class="cc-content">
+      <header class="cc-section-header">
+        <div>
+          <span class="cc-kicker">Recipe Builder · {{#if published}}Published Draft{{else}}Draft{{/if}}</span>
+          <h2>{{draft.name}}</h2>
+          <p>The Builder is a GM workbench. Publish the finished Knowledge Source to the private Compendium, then this draft may be deleted safely.</p>
+        </div>
+        <img class="cc-recipe-image" src="{{draft.img}}" alt="">
+      </header>
+
+      {{#if published}}
+      <div class="cc-publication-banner {{#if draftHasUnpublishedChanges}}pending{{/if}}"><i class="fa-solid {{#if draftHasUnpublishedChanges}}fa-pen-to-square{{else}}fa-circle-check{{/if}}"></i><div><strong>{{#if draftHasUnpublishedChanges}}Published · Draft has unpublished changes{{else}}Published to Learn Sources · Up to date{{/if}}</strong><small>{{#if draftHasUnpublishedChanges}}Players and distributed Knowledge Sources still use the current Compendium version until you click Update Published Source.{{else}}This draft matches the authoritative Compendium definition. Deleting the Builder draft does not unpublish it.{{/if}}</small></div></div>
+      {{/if}}
+
+      <section class="cc-form-card">
+        <div class="cc-card-heading"><div><span class="cc-kicker">Recipe</span><h3>Identity & Crafting Mode</h3></div><small>Choose a short countdown in seconds or a persistent Project in crafting hours.</small></div>
+        <div class="cc-grid two">
+          <label><span>Name</span><input type="text" name="name" value="{{draft.name}}"></label>
+          <label><span>Crafting Mode</span><select name="craftingMode" data-resolution-rerender>
+            <option value="timed" {{#if (eq draft.craftingMode "timed")}}selected{{/if}}>Timed / Seconds</option>
+            <option value="project" {{#if (eq draft.craftingMode "project")}}selected{{/if}}>Crafting Project</option>
+          </select></label>
+        </div>
+        {{#if (eq draft.craftingMode "timed")}}
+        <label><span>Crafting Time (seconds)</span><input type="number" min="0" step="1" name="craftingTime" value="{{draftCraftingSeconds}}"><small>A brief countdown before the result is delivered. Project crafting uses hours instead.</small></label>
+        {{/if}}
+        <label class="cc-file-field"><span>Recipe Image</span><span><input type="text" name="img" value="{{draft.img}}"><button type="button" data-action="browse-image" data-target="img"><i class="fa-solid fa-folder-open"></i></button></span></label>
+        <label class="cc-description-field"><span>Additional Description (optional)</span><textarea name="description" rows="4" placeholder="Optional lore, instructions, flavor, or crafting notes for this recipe.">{{draft.description}}</textarea><small>This text can be revealed to players independently through Player Visibility.</small></label>
+      </section>
+
+      <section class="cc-form-card cc-crafting-resolution-card">
+        <div class="cc-card-heading"><div><span class="cc-kicker">Proficiency, Access & Final Check</span><h3>Who Can Craft</h3></div><small>The Recipe defines the eligible Skill/Tool checks. Proficiency 1 is the default option when a roll is required.</small></div>
+        <div class="cc-resolution-section">
+          <div class="cc-resolution-heading"><strong>Relevant Proficiency</strong><small>Choose the Skill/Tool options that can qualify a crafter and can be used for the Final Crafting Check.</small></div>
+          <div class="cc-grid two cc-resolution-proficiencies">
+            <label><span>Proficiency 1</span><select name="proficiency1">
+              <option value="" {{#if (eq craftingResolutionOptions.proficiency1 "")}}selected{{/if}}>None</option>
+              <optgroup label="Skills">{{#each craftingResolutionOptions.skillOptions}}<option value="{{value}}" {{#if (eq value ../craftingResolutionOptions.proficiency1)}}selected{{/if}}>{{label}}</option>{{/each}}</optgroup>
+              <optgroup label="Tools">{{#each craftingResolutionOptions.toolOptions}}<option value="{{value}}" {{#if (eq value ../craftingResolutionOptions.proficiency1)}}selected{{/if}}>{{label}}</option>{{/each}}</optgroup>
+            </select></label>
+            <label><span>Proficiency 2 (optional)</span><select name="proficiency2">
+              <option value="" {{#if (eq craftingResolutionOptions.proficiency2 "")}}selected{{/if}}>None</option>
+              <optgroup label="Skills">{{#each craftingResolutionOptions.skillOptions}}<option value="{{value}}" {{#if (eq value ../craftingResolutionOptions.proficiency2)}}selected{{/if}}>{{label}}</option>{{/each}}</optgroup>
+              <optgroup label="Tools">{{#each craftingResolutionOptions.toolOptions}}<option value="{{value}}" {{#if (eq value ../craftingResolutionOptions.proficiency2)}}selected{{/if}}>{{label}}</option>{{/each}}</optgroup>
+            </select></label>
+          </div>
+          <div class="cc-grid two cc-resolution-policy-grid">
+            <label><span>If two are selected</span><select name="proficiencyMatch"><option value="any" {{#if (eq draft.craftingResolution.proficiencyMatch "any")}}selected{{/if}}>Any one qualifies</option><option value="all" {{#if (eq draft.craftingResolution.proficiencyMatch "all")}}selected{{/if}}>Both are required</option></select></label>
+            <label><span>Who can attempt</span><select name="attemptPolicy"><option value="anyone" {{#if (eq draft.craftingResolution.attemptPolicy "anyone")}}selected{{/if}}>Anyone</option><option value="requiresProficiency" {{#if (eq draft.craftingResolution.attemptPolicy "requiresProficiency")}}selected{{/if}}>Requires relevant proficiency</option></select></label>
+          </div>
+
+          <div class="cc-resolution-heading cc-final-check-inline-heading"><strong>Final Crafting Check</strong><small>When enabled, qualified crafters may auto-succeed; non-qualified crafters who are allowed to attempt must roll one eligible proficiency.</small></div>
+          <label class="cc-resolution-toggle"><input type="checkbox" name="requireCraftingCheck" data-resolution-rerender {{#if draft.craftingResolution.check.required}}checked{{/if}}><span><strong>Require a Final Crafting Check</strong><small>When disabled, an eligible crafter completes automatically after the required work.</small></span></label>
+          {{#if draft.craftingResolution.check.required}}
+          <div class="cc-grid two cc-resolution-check-grid">
+            <label><span>If qualified</span><select name="proficientPolicy"><option value="rollNormally" {{#if (eq draft.craftingResolution.proficientPolicy "rollNormally")}}selected{{/if}}>Roll normally</option><option value="automaticSuccess" {{#if (eq draft.craftingResolution.proficientPolicy "automaticSuccess")}}selected{{/if}}>Automatic final success</option></select></label>
+            <label><span>Difficulty Class (DC)</span><input type="number" min="1" max="40" step="1" name="craftingDC" value="{{draft.craftingResolution.check.dc}}"></label>
+          </div>
+          {{#if (eq draft.craftingResolution.proficiencies.length 2)}}<p class="cc-inline-rule-note"><i class="fa-solid fa-dice-d20"></i> If a roll is required, the crafter chooses between the two eligible proficiencies before starting. Proficiency 1 is pre-selected.</p>{{/if}}
+          {{/if}}
+        </div>
+      </section>
+
+      {{#if (eq draft.craftingMode "project")}}
+      <section class="cc-form-card cc-project-config-card">
+        <div class="cc-card-heading"><div><span class="cc-kicker">Crafting Time / Project</span><h3>Crafting Hours</h3></div><small>Starting the Project immediately performs the first Work Attempt. A compatible rest only unlocks the next attempt.</small></div>
+        <div class="cc-grid two">
+          <label><span>Required Crafting Hours</span><input type="number" min="1" max="99" step="1" name="requiredWork" value="{{draft.project.requiredWork}}"></label>
+          <label><span>Cadence</span><select name="projectCadence"><option value="long" {{#if (eq draft.project.cadence "long")}}selected{{/if}}>Long Rest</option><option value="short" {{#if (eq draft.project.cadence "short")}}selected{{/if}}>Short Rest (Short or Long Rest unlocks)</option></select></label>
+        </div>
+      </section>
+
+      <section class="cc-form-card cc-progress-check-card">
+        <div class="cc-card-heading"><div><span class="cc-kicker">Progress Checks</span><h3>Checks During the Project</h3></div><small>Failure always consumes that Work Attempt. Consequences decide whether the project merely stalls, regresses, or fails completely.</small></div>
+        <label class="cc-resolution-toggle"><input type="checkbox" name="requireProgressCheck" {{#if draft.project.progressCheck.hourlyRequired}}checked{{/if}}><span><strong>Require Progress Checks</strong><small>When Specific Milestones is off, this requires a check every crafting hour. When milestones are on, only their explicitly configured checks are used.</small></span></label>
+        {{#if draft.project.workstation.required}}<p class="cc-inline-rule-note">Legacy recipe: a project-start workstation requirement is preserved for compatibility. New workstation requirements are configured on milestones only.</p>{{/if}}
+        <label class="cc-resolution-toggle"><input type="checkbox" name="specificMilestones" {{#if (eq draft.project.progressCheck.timing "milestones")}}checked{{/if}}><span><strong>Specific Milestones</strong><small>At exact hours of progress, each milestone may require a check, a suitable workstation, or both. Milestones replace hourly checks while enabled; a milestone never repeats automatically.</small></span></label>
+        <div class="cc-grid two" data-progress-every {{#if (eq draft.project.progressCheck.timing "milestones")}}hidden{{else}}{{#unless draft.project.progressCheck.hourlyRequired}}hidden{{/unless}}{{/if}}>
+          <label><span>Check</span><select name="progressCheck">
+            <optgroup label="Ability Checks">{{#each craftingResolutionOptions.abilityOptions}}<option value="{{value}}" {{#if (eq value ../craftingResolutionOptions.progressCheckValue)}}selected{{/if}}>{{label}}</option>{{/each}}</optgroup>
+            <optgroup label="Skills">{{#each craftingResolutionOptions.skillOptions}}<option value="{{value}}" {{#if (eq value ../craftingResolutionOptions.progressCheckValue)}}selected{{/if}}>{{label}}</option>{{/each}}</optgroup>
+            <optgroup label="Tools">{{#each craftingResolutionOptions.toolOptions}}<option value="{{value}}" {{#if (eq value ../craftingResolutionOptions.progressCheckValue)}}selected{{/if}}>{{label}}</option>{{/each}}</optgroup>
+            <optgroup label="Saving Throws">{{#each craftingResolutionOptions.saveOptions}}<option value="{{value}}" {{#if (eq value ../craftingResolutionOptions.progressCheckValue)}}selected{{/if}}>{{label}}</option>{{/each}}</optgroup>
+          </select></label>
+          <label><span>Difficulty Class (DC)</span><input type="number" min="1" max="40" step="1" name="progressDC" value="{{draft.project.progressCheck.dc}}"></label>
+        </div>
+        <div data-progress-milestones {{#unless (eq draft.project.progressCheck.timing "milestones")}}hidden{{/unless}}>
+        <div class="cc-checkpoint-list">
+          {{#each craftingResolutionOptions.milestoneRows}}
+          <div class="cc-checkpoint-card" data-checkpoint-id="{{checkpointId}}">
+            <div class="cc-checkpoint-heading"><strong>Checkpoint · {{hour}} h</strong><button type="button" data-action="remove-checkpoint" data-checkpoint-id="{{checkpointId}}"><i class="fa-solid fa-trash"></i> Remove</button></div>
+            <label class="cc-resolution-toggle"><input type="checkbox" data-checkpoint-requires-check {{#if requiresCheck}}checked{{/if}}><span><strong>Require a Check</strong><small>Off allows a workstation-only milestone, without a roll.</small></span></label>
+            <div class="cc-grid three">
+              <label><span>Checkpoint at Crafting Hour</span><input data-checkpoint-hour type="number" min="1" max="99" step="1" value="{{hour}}"></label>
+              <label class="cc-checkpoint-check-field" {{#unless requiresCheck}}hidden{{/unless}}><span>Required Check</span><select data-checkpoint-check>{{#each checkOptions}}<option value="{{value}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}</select></label>
+              <label class="cc-checkpoint-check-field" {{#unless requiresCheck}}hidden{{/unless}}><span>Difficulty Class (DC)</span><input data-checkpoint-dc type="number" min="1" max="40" step="1" value="{{dc}}"></label>
+            </div>
+            <p class="cc-inline-rule-note" data-checkpoint-hour-explanation>At {{hour}} hours of progress, resolve this checkpoint before progressing beyond that hour. This is not a recurring interval.</p>
+            <label class="cc-resolution-toggle"><input type="checkbox" data-checkpoint-station-required {{#if workstation.required}}checked{{/if}}><span><strong>Require Suitable Workstation at this checkpoint</strong><small>Access is checked at this milestone only; no project-wide workstation requirement.</small></span></label>
+          </div>
+          {{/each}}
+        </div>
+        <button type="button" class="cc-checkpoint-add" data-action="add-checkpoint"><i class="fa-solid fa-plus"></i> Add Checkpoint</button>
+        </div>
+        <div data-progress-check-failure {{#unless draft.project.progressCheck.required}}hidden{{/unless}} class="cc-resolution-section cc-failure-outcome-block">
+          <div class="cc-resolution-heading"><strong>On Progress Check Failure</strong><small>Choose one project outcome. Material loss only exists when the entire Project fails.</small></div>
+          <div class="cc-failure-choice-grid">
+            <label class="cc-choice-card"><input type="radio" name="progressFailureMode" value="noProgress" data-resolution-rerender {{#if (eq draft.project.progressCheck.failure.mode "noProgress")}}checked{{/if}}><span><strong>No Progress</strong><small>Do not gain +1. Project stays where it is.</small></span></label>
+            <label class="cc-choice-card"><input type="radio" name="progressFailureMode" value="regress" data-resolution-rerender {{#if (eq draft.project.progressCheck.failure.mode "regress")}}checked{{/if}}><span><strong>Regress Progress</strong><small>Do not gain +1 and move backward.</small></span></label>
+            <label class="cc-choice-card"><input type="radio" name="progressFailureMode" value="failProject" data-resolution-rerender {{#if (eq draft.project.progressCheck.failure.mode "failProject")}}checked{{/if}}><span><strong>Fail Project</strong><small>End this Project and require a complete restart.</small></span></label>
+          </div>
+          {{#if (eq draft.project.progressCheck.failure.mode "regress")}}<label><span>Progress Lost</span><input type="number" min="1" max="99" step="1" name="progressRegressBy" value="{{draft.project.progressCheck.failure.regressBy}}"></label>{{/if}}
+          {{#if (eq draft.project.progressCheck.failure.mode "failProject")}}
+            <label class="cc-resolution-toggle"><input type="checkbox" name="progressFailLoseMaterials" data-resolution-rerender {{#if draft.project.progressCheck.failure.loseMaterials}}checked{{/if}}><span><strong>Lose materials when the Project fails</strong><small>Unchecked: all reserved materials return to the Actor.</small></span></label>
+            {{#if draft.project.progressCheck.failure.loseMaterials}}<label class="cc-loss-slider"><span>Materials Lost <output data-progress-failure-loss-output>{{draft.project.progressCheck.failure.lossPercent}}%</output></span><input type="range" min="0" max="100" step="5" name="progressFailLossPercent" value="{{draft.project.progressCheck.failure.lossPercent}}"></label>{{/if}}
+          {{/if}}
+        </div>
+      </section>
+
+      <section class="cc-form-card cc-extra-effort-config-card">
+        <div class="cc-card-heading"><div><span class="cc-kicker">Extra Effort</span><h3>Optional Second Work Attempt</h3></div><small>After the normal Work Attempt for a cycle, the crafter may push once more. Extra Effort uses its own check and never reserves or consumes materials again.</small></div>
+        <label class="cc-resolution-toggle"><input type="checkbox" name="enableExtraEffort" data-resolution-rerender {{#if draft.project.extraEffort.enabled}}checked{{/if}}><span><strong>Enable Extra Effort</strong><small>Allows one additional effort attempt after each normal Work Attempt.</small></span></label>
+        {{#if draft.project.extraEffort.enabled}}
+        <div class="cc-grid three">
+          <label><span>Extra Effort Check</span><select name="extraEffortCheck">
+            <optgroup label="Ability Checks">{{#each craftingResolutionOptions.abilityOptions}}<option value="{{value}}" {{#if (eq value ../craftingResolutionOptions.extraEffortCheckValue)}}selected{{/if}}>{{label}}</option>{{/each}}</optgroup>
+            <optgroup label="Skills">{{#each craftingResolutionOptions.skillOptions}}<option value="{{value}}" {{#if (eq value ../craftingResolutionOptions.extraEffortCheckValue)}}selected{{/if}}>{{label}}</option>{{/each}}</optgroup>
+            <optgroup label="Tools">{{#each craftingResolutionOptions.toolOptions}}<option value="{{value}}" {{#if (eq value ../craftingResolutionOptions.extraEffortCheckValue)}}selected{{/if}}>{{label}}</option>{{/each}}</optgroup>
+            <optgroup label="Saving Throws">{{#each craftingResolutionOptions.saveOptions}}<option value="{{value}}" {{#if (eq value ../craftingResolutionOptions.extraEffortCheckValue)}}selected{{/if}}>{{label}}</option>{{/each}}</optgroup>
+          </select></label>
+          <label><span>Difficulty Class (DC)</span><input type="number" min="1" max="40" step="1" name="extraEffortDC" value="{{draft.project.extraEffort.dc}}"></label>
+          <label><span>Progress on Success</span><input type="number" min="1" max="9" step="1" name="extraEffortProgressGain" value="{{draft.project.extraEffort.progressGain}}"></label>
+        </div>
+        <div class="cc-resolution-section cc-failure-outcome-block">
+          <div class="cc-resolution-heading"><strong>On Extra Effort Failure</strong><small>A failed Extra Effort always spends the opportunity and grants no extra progress. It never consumes more materials.</small></div>
+          <label class="cc-resolution-toggle"><input type="checkbox" name="extraEffortLoseProgress" data-resolution-rerender {{#if (eq draft.project.extraEffort.failure.mode "regress")}}checked{{/if}}><span><strong>Lose Progress on Failure</strong><small>Unchecked: failure has no penalty beyond spending this Extra Effort opportunity.</small></span></label>
+          {{#if (eq draft.project.extraEffort.failure.mode "regress")}}<label><span>Progress Lost on Failure</span><input type="number" min="1" max="99" step="1" name="extraEffortRegressBy" value="{{draft.project.extraEffort.failure.regressBy}}"></label>{{/if}}
+        </div>
+        {{/if}}
+      </section>
+      {{/if}}
+
+      {{#if draft.craftingResolution.check.required}}
+      <section class="cc-form-card cc-final-check-card">
+        <div class="cc-card-heading"><div><span class="cc-kicker">Final Check Failure</span><h3>On a Failed Final Check</h3></div><small>Configure only the consequence of a failed roll. The eligible check itself is defined in Who Can Craft.</small></div>
+        {{#if (eq draft.craftingMode "project")}}
+        <div class="cc-resolution-section cc-failure-outcome-block">
+          <div class="cc-resolution-heading"><strong>On Final Check Failure</strong><small>The failed attempt is spent. Choose whether the Project stays ready, regresses, or fails completely.</small></div>
+          <div class="cc-failure-choice-grid">
+            <label class="cc-choice-card"><input type="radio" name="finalFailureMode" value="noProgress" data-resolution-rerender {{#if (eq draft.craftingResolution.failure.mode "noProgress")}}checked{{/if}}><span><strong>Stay Ready</strong><small>No progress is lost. Another compatible rest unlocks the next Final Check attempt.</small></span></label>
+            <label class="cc-choice-card"><input type="radio" name="finalFailureMode" value="regress" data-resolution-rerender {{#if (eq draft.craftingResolution.failure.mode "regress")}}checked{{/if}}><span><strong>Regress Project</strong><small>Move backward by a configured number of hours of progress.</small></span></label>
+            <label class="cc-choice-card"><input type="radio" name="finalFailureMode" value="failProject" data-resolution-rerender {{#if (eq draft.craftingResolution.failure.mode "failProject")}}checked{{/if}}><span><strong>Fail Project</strong><small>End the Project and require a complete restart.</small></span></label>
+          </div>
+          {{#if (eq draft.craftingResolution.failure.mode "regress")}}<label><span>Progress Lost</span><input type="number" min="1" max="99" step="1" name="finalRegressBy" value="{{draft.craftingResolution.failure.regressBy}}"></label>{{/if}}
+          {{#if (eq draft.craftingResolution.failure.mode "failProject")}}
+            <label class="cc-resolution-toggle"><input type="checkbox" name="loseMaterialsOnFailure" data-resolution-rerender {{#if draft.craftingResolution.failure.loseMaterials}}checked{{/if}}><span><strong>Lose materials when the Project fails</strong><small>Unchecked: all reserved materials return.</small></span></label>
+            {{#if draft.craftingResolution.failure.loseMaterials}}<label class="cc-loss-slider"><span>Materials Lost on Project Failure <output data-failure-loss-output>{{draft.craftingResolution.failure.lossPercent}}%</output></span><input type="range" min="0" max="100" step="5" name="failureLossPercent" value="{{draft.craftingResolution.failure.lossPercent}}"></label>{{/if}}
+          {{/if}}
+        </div>
+        {{else}}
+        <div class="cc-resolution-failure">
+          <label class="cc-resolution-toggle"><input type="checkbox" name="loseMaterialsOnFailure" data-resolution-rerender {{#if draft.craftingResolution.failure.loseMaterials}}checked{{/if}}><span><strong>Lose materials on failure</strong><small>Legacy timed crafting ends immediately on a failed Final Check.</small></span></label>
+          {{#if draft.craftingResolution.failure.loseMaterials}}<label class="cc-loss-slider"><span>Materials Lost on Failure <output data-failure-loss-output>{{draft.craftingResolution.failure.lossPercent}}%</output></span><input type="range" min="0" max="100" step="5" name="failureLossPercent" value="{{draft.craftingResolution.failure.lossPercent}}"></label>{{/if}}
+        </div>
+        {{/if}}
+      </section>
+      {{/if}}
+
+      <section class="cc-form-card cc-player-visibility-card">
+        <div class="cc-card-heading"><div><span class="cc-kicker">Player Visibility</span><h3>What the Player Can See</h3></div><small>Hidden information remains stored and enforced. The Character Crafting tab and published Knowledge Source use the same visibility rules.</small></div>
+        <div class="cc-visibility-grid">
+          <label class="cc-visibility-toggle"><input type="checkbox" name="visibility.output" {{#if draft.playerVisibility.output}}checked{{/if}}><span><strong>Output</strong><small>Reveal the crafted Item.</small></span></label>
+          <label class="cc-visibility-toggle"><input type="checkbox" name="visibility.ingredients" {{#if draft.playerVisibility.ingredients}}checked{{/if}}><span><strong>Ingredients</strong><small>Reveal required Item names.</small></span></label>
+          <label class="cc-visibility-toggle"><input type="checkbox" name="visibility.ingredientQuantities" {{#if draft.playerVisibility.ingredientQuantities}}checked{{/if}}><span><strong>Ingredient Quantities</strong><small>Reveal required and available amounts.</small></span></label>
+          <label class="cc-visibility-toggle"><input type="checkbox" name="visibility.craftCount" {{#if draft.playerVisibility.craftCount}}checked{{/if}}><span><strong>Craftable Count</strong><small>Reveal the N× counter beside known Recipes.</small></span></label>
+          <label class="cc-visibility-toggle"><input type="checkbox" name="visibility.proficiencies" {{#if draft.playerVisibility.proficiencies}}checked{{/if}}><span><strong>Relevant Proficiencies</strong><small>Reveal Skill/Tool requirements.</small></span></label>
+          <label class="cc-visibility-toggle"><input type="checkbox" name="visibility.attemptPolicy" {{#if draft.playerVisibility.attemptPolicy}}checked{{/if}}><span><strong>Who Can Attempt</strong><small>Reveal whether proficiency is required.</small></span></label>
+          <label class="cc-visibility-toggle"><input type="checkbox" name="visibility.craftingTime" {{#if draft.playerVisibility.craftingTime}}checked{{/if}}><span><strong>Crafting Time / Cadence</strong><small>Reveal seconds for timed recipes, hours for projects, and rest cadence.</small></span></label>
+          <label class="cc-visibility-toggle"><input type="checkbox" name="visibility.projectProgress" {{#if draft.playerVisibility.projectProgress}}checked{{/if}}><span><strong>Current Project Progress</strong><small>Reveal exact current / total hours.</small></span></label>
+          <label class="cc-visibility-toggle"><input type="checkbox" name="visibility.progressCheck" {{#if draft.playerVisibility.progressCheck}}checked{{/if}}><span><strong>Progress Check</strong><small>Reveal the intermediate check and timing.</small></span></label>
+          <label class="cc-visibility-toggle"><input type="checkbox" name="visibility.progressDC" {{#if draft.playerVisibility.progressDC}}checked{{/if}}><span><strong>Progress DC</strong><small>Reveal its exact DC.</small></span></label>
+          <label class="cc-visibility-toggle"><input type="checkbox" name="visibility.progressFailure" {{#if draft.playerVisibility.progressFailure}}checked{{/if}}><span><strong>Progress Failure</strong><small>Reveal stall/regression/project-failure consequences.</small></span></label>
+          <label class="cc-visibility-toggle"><input type="checkbox" name="visibility.progressFailurePercent" {{#if draft.playerVisibility.progressFailurePercent}}checked{{/if}}><span><strong>Progress Material Loss %</strong><small>Reveal the exact loss percentage when a Progress Check can fail the Project.</small></span></label>
+          <label class="cc-visibility-toggle"><input type="checkbox" name="visibility.extraEffort" {{#if draft.playerVisibility.extraEffort}}checked{{/if}}><span><strong>Extra Effort</strong><small>Reveal whether the Recipe supports Extra Effort.</small></span></label>
+          <label class="cc-visibility-toggle"><input type="checkbox" name="visibility.extraEffortCheck" {{#if draft.playerVisibility.extraEffortCheck}}checked{{/if}}><span><strong>Extra Effort Check</strong><small>Reveal the roll used for Extra Effort.</small></span></label>
+          <label class="cc-visibility-toggle"><input type="checkbox" name="visibility.extraEffortDC" {{#if draft.playerVisibility.extraEffortDC}}checked{{/if}}><span><strong>Extra Effort DC</strong><small>Reveal its target DC.</small></span></label>
+          <label class="cc-visibility-toggle"><input type="checkbox" name="visibility.extraEffortFailure" {{#if draft.playerVisibility.extraEffortFailure}}checked{{/if}}><span><strong>Extra Effort Failure</strong><small>Reveal whether failure stalls or regresses progress.</small></span></label>
+          <label class="cc-visibility-toggle"><input type="checkbox" name="visibility.craftingCheck" {{#if draft.playerVisibility.craftingCheck}}checked{{/if}}><span><strong>Final Crafting Check</strong><small>Reveal the final roll type.</small></span></label>
+          <label class="cc-visibility-toggle"><input type="checkbox" name="visibility.craftingDC" {{#if draft.playerVisibility.craftingDC}}checked{{/if}}><span><strong>Final Crafting DC</strong><small>Reveal its target DC.</small></span></label>
+          <label class="cc-visibility-toggle"><input type="checkbox" name="visibility.failure" {{#if draft.playerVisibility.failure}}checked{{/if}}><span><strong>Final Failure Consequence</strong><small>Reveal what a failed final attempt does.</small></span></label>
+          <label class="cc-visibility-toggle"><input type="checkbox" name="visibility.failurePercent" {{#if draft.playerVisibility.failurePercent}}checked{{/if}}><span><strong>Final Material Loss %</strong><small>Reveal the exact percentage when Final Check Project failure can destroy materials.</small></span></label>
+          <label class="cc-visibility-toggle"><input type="checkbox" name="visibility.description" {{#if draft.playerVisibility.description}}checked{{/if}}><span><strong>Additional Description</strong><small>Reveal the optional GM-written text.</small></span></label>
+        </div>
+      </section>
+
+      <section class="cc-form-card">
+        <div class="cc-card-heading"><div><span class="cc-kicker">Requirements</span><h3>Items Consumed</h3></div><small>Any D&D5e Item can be an input. Materials from Crafting Core — Materials are only the organized automatic source.</small></div>
+        <div class="cc-drop-zone" data-drop-kind="ingredient"><i class="fa-solid fa-arrow-down-to-line"></i><strong>Drop an Item here to create a new Ingredient Slot</strong></div>
+        <div class="cc-item-rows cc-ingredient-slot-editor">
+          {{#each ingredientEditorRows}}
+          <section class="cc-ingredient-slot-card">
+            <div class="cc-ingredient-slot-toolbar">
+              <div><span class="cc-kicker">Ingredient Slot {{@index}}</span><strong>{{#if (eq mode "fixed")}}Fixed Requirement{{else}}{{#if (eq mode "or")}}Choose One (OR){{else}}Mix / Pool{{/if}}{{/if}}</strong><input type="text" value="{{label}}" placeholder="Optional slot label" data-ingredient-slot-label="{{index}}"></div>
+              <label><span>Mode</span><select data-ingredient-mode="{{index}}"><option value="fixed" {{#if (eq mode "fixed")}}selected{{/if}} {{#if hasAlternatives}}disabled{{/if}}>Fixed</option><option value="or" {{#if (eq mode "or")}}selected{{/if}}>OR</option><option value="pool" {{#if (eq mode "pool")}}selected{{/if}}>Mix / Pool</option></select></label>
+              {{#if (eq mode "pool")}}<label><span>Total Units</span><input type="number" min="1" step="1" value="{{poolQuantity}}" data-ingredient-pool-quantity="{{index}}"></label>{{/if}}
+              <button type="button" class="cc-icon-button danger" data-action="remove-ingredient" data-index="{{index}}" aria-label="Remove Slot"><i class="fa-solid fa-trash"></i></button>
+            </div>
+            <div class="cc-ingredient-options">
+              {{#each options}}
+              <div class="cc-item-row">
+                <img src="{{img}}" alt="">
+                <div class="cc-item-name"><strong>{{name}}</strong><small>{{type}}{{#if (eq matchMode "baseItem")}} · Base Item match{{/if}}{{#if (eq matchMode "exact")}} · Exact Item{{/if}}</small></div>
+                {{#unless (eq ../mode "pool")}}<label><span>Qty</span><input type="number" min="1" step="1" value="{{quantity}}" {{#if ../storedAsSlot}}data-ingredient-option-quantity data-slot-index="{{../index}}" data-option-index="{{optionIndex}}"{{else}}data-ingredient-quantity="{{../index}}"{{/if}}></label>{{else}}<span class="cc-slot-unit-note">1 unit each</span>{{/unless}}
+                {{#if ../storedAsSlot}}<button type="button" class="cc-icon-button danger" data-action="remove-ingredient-option" data-slot-index="{{../index}}" data-option-index="{{optionIndex}}" aria-label="Remove Option"><i class="fa-solid fa-xmark"></i></button>{{/if}}
+              </div>
+              {{/each}}
+            </div>
+            <div class="cc-drop-zone compact" data-drop-kind="ingredient-slot" data-slot-index="{{index}}"><i class="fa-solid fa-plus"></i><strong>Drop another Item here to add an alternative</strong></div>
+          </section>
+          {{else}}
+          <div class="cc-empty-row">No required Items yet.</div>
+          {{/each}}
+        </div>
+      </section>
+
+      <section class="cc-form-card">
+        <div class="cc-card-heading"><div><span class="cc-kicker">Output</span><h3>Crafted Item</h3></div><small>The complete Item snapshot is reproduced when a Character crafts it, including Item Creator Activities, Effects and flags.</small></div>
+        {{#if draft.result}}
+        <div class="cc-result-card">
+          <img src="{{draft.result.img}}" alt="">
+          <div><strong>{{draft.result.name}}</strong><small>{{draft.result.type}}</small></div>
+          <label><span>Qty</span><input type="number" min="1" step="1" name="resultQuantity" value="{{draft.result.quantity}}"></label>
+          <button type="button" class="cc-icon-button" data-action="open-result" data-tooltip="Open this Item to edit it" aria-label="Open this Item to edit it"><i class="fa-solid fa-pen-to-square"></i></button>
+          <button type="button" class="cc-icon-button danger" data-action="clear-result"><i class="fa-solid fa-xmark"></i></button>
+        </div>
+        {{else}}
+        <div class="cc-drop-zone result" data-drop-kind="result"><i class="fa-solid fa-box-open"></i><strong>Drop the final Item here</strong></div>
+        {{/if}}
+        <label class="cc-visibility-toggle cc-artisan-authoring-toggle"><input type="checkbox" name="allowArtisanSignature" {{#if draft.artisanSignature.enabled}}checked{{/if}}><span><strong>Allow Artisan Signature</strong><small>Let the crafter add an optional literal signature of up to 10 characters before or after the crafted Item name. Best for durable equipment; leave disabled for stackable consumables.</small></span></label>
+      </section>
+
+      <section class="cc-form-card">
+        <div class="cc-card-heading"><div><span class="cc-kicker">Published Knowledge Source</span><h3>Recipe / Formula / Blueprint / Manual</h3></div><small>GM-only library source. Players see it only after the GM distributes a copy through an Actor, loot, chest, vendor or Supplier.</small></div>
+        <div class="cc-grid two">
+          <label><span>Source Type</span><select name="knowledgeLabel"><option value="Recipe" {{#if (eq draft.knowledge.label "Recipe")}}selected{{/if}}>Recipe</option><option value="Blueprint" {{#if (eq draft.knowledge.label "Blueprint")}}selected{{/if}}>Blueprint</option><option value="Formula" {{#if (eq draft.knowledge.label "Formula")}}selected{{/if}}>Formula</option><option value="Manual" {{#if (eq draft.knowledge.label "Manual")}}selected{{/if}}>Manual</option></select></label>
+          <label><span>Custom Item Name (optional)</span><input type="text" name="knowledgeName" value="{{draft.knowledge.name}}" placeholder="Recipe — {{draft.name}}"></label>
+        </div>
+        <label class="cc-file-field"><span>Knowledge Source Image</span><span><input type="text" name="knowledgeImg" value="{{draft.knowledge.img}}"><button type="button" data-action="browse-image" data-target="knowledgeImg"><i class="fa-solid fa-folder-open"></i></button></span></label>
+        <div class="cc-learning-access">
+          <label><span>Learning Access</span><select name="learningAccess">
+            <option value="followCraftingEligibility" {{#if (eq draft.learning.access "followCraftingEligibility")}}selected{{/if}}>Follow Crafting Eligibility</option>
+            <option value="anyone" {{#if (eq draft.learning.access "anyone")}}selected{{/if}}>Anyone Can Learn</option>
+          </select></label>
+          <small><strong>Follow Crafting Eligibility</strong> prevents a Character from learning when the Recipe requires proficiencies they do not satisfy. A rejected attempt does not consume the Knowledge Source.</small>
+        </div>
+        <div class="cc-knowledge-economy">
+          <span><strong>Rarity</strong>{{outputRarity}}</span>
+          <span><strong>Knowledge Price</strong>{{knowledgePrice}} gp</span>
+          <small>Rarity always comes from the crafted output. Price follows the D&D5e 2024 magic crafting cost progression; Legendary = 100,000 gp.</small>
+        </div>
+        {{#unless editingExisting}}
+        <p class="cc-note"><i class="fa-solid fa-circle-info"></i> Save the draft before publishing its Knowledge Source.</p>
+        {{/unless}}
+      </section>
+    </div>
+
+    <footer class="cc-footer">
+      {{#if editingExisting}}<button type="button" class="cc-danger-action" data-action="delete-recipe"><i class="fa-solid fa-trash"></i> Delete Builder Draft</button>{{else}}<span></span>{{/if}}
+      <div class="cc-footer-actions">
+        {{#if editingExisting}}<button type="button" class="cc-primary-action cc-publish-action" data-action="publish-recipe"><i class="fa-solid fa-upload"></i> {{#if published}}Update Published Source{{else}}Publish to Private Compendium{{/if}}</button>{{/if}}
+        <button type="button" class="cc-primary-action" data-action="save-recipe"><i class="fa-solid fa-floppy-disk"></i> Save Draft</button>
+      </div>
+    </footer>
+    {{else}}
+
+    <div class="cc-content cc-knowledge-base-content">
+      {{#if selectedPublished}}
+      <header class="cc-section-header cc-knowledge-base-header">
+        <div>
+          <span class="cc-kicker">Knowledge Base · Published Authority</span>
+          <h2>{{selectedPublished.recipe.name}}</h2>
+          <p>This is the definition currently stored in Crafting Core — Learn Sources. Editing creates or opens a separate Builder draft; nothing changes for players until you publish again.</p>
+        </div>
+        <img class="cc-recipe-image" src="{{selectedPublished.img}}" alt="">
+      </header>
+
+      <div class="cc-publication-banner"><i class="fa-solid fa-database"></i><div><strong>{{selectedPublished.sourceName}}</strong><small>{{selectedPublished.sourceType}} · {{selectedPublished.draftStatus}}</small></div></div>
+
+      <section class="cc-form-card cc-knowledge-base-card">
+        <div class="cc-card-heading"><div><span class="cc-kicker">Published State</span><h3>Authoritative Knowledge Source</h3></div><small>The Compendium Item is the source of truth. Internal indexes and Actor snapshots are derived caches.</small></div>
+        <div class="cc-knowledge-meta-grid">
+          <span><strong>Recipe ID</strong><code>{{selectedPublished.recipeId}}</code></span>
+          <span><strong>Source Type</strong>{{selectedPublished.sourceType}}</span>
+          <span><strong>Published</strong>{{selectedPublished.publishedAtLabel}}</span>
+          <span><strong>Last Compendium Update</strong>{{selectedPublished.updatedAtLabel}}</span>
+        </div>
+        <div class="cc-knowledge-actions">
+          <button type="button" class="cc-primary-action" data-action="edit-published-source"><i class="fa-solid fa-pen-to-square"></i> {{selectedPublished.draftActionLabel}}</button>
+          <button type="button" class="cc-secondary-action" data-action="open-published-item"><i class="fa-solid fa-up-right-from-square"></i> Open Published Item</button>
+          <button type="button" class="cc-danger-action" data-action="unpublish-source"><i class="fa-solid fa-book-skull"></i> Unpublish</button>
+        </div>
+      </section>
+
+      <section class="cc-form-card cc-knowledge-base-card">
+        <div class="cc-card-heading"><div><span class="cc-kicker">Published Definition</span><h3>What Characters Learn</h3></div><small>Existing active Projects are not rewritten when this definition changes.</small></div>
+        {{#if selectedPublished.recipe.description}}<p class="cc-knowledge-description">{{selectedPublished.recipe.description}}</p>{{/if}}
+        <div class="cc-knowledge-summary-grid">
+          <div>
+            <span class="cc-kicker">Inputs</span>
+            <div class="cc-item-rows">
+              {{#each selectedPublishedIngredientRows}}
+              <div class="cc-item-row cc-knowledge-row"><img src="{{img}}" alt=""><div class="cc-item-name"><strong>{{label}}</strong><small>{{modeLabel}}</small></div><strong>{{quantityLabel}}</strong></div>
+              {{else}}<div class="cc-empty-row">No ingredients.</div>{{/each}}
+            </div>
+          </div>
+          <div>
+            <span class="cc-kicker">Output</span>
+            {{#if selectedPublished.recipe.result}}
+            <div class="cc-result-card cc-knowledge-result"><img src="{{selectedPublished.recipe.result.img}}" alt=""><div><strong>{{selectedPublished.recipe.result.name}}</strong><small>{{selectedPublished.recipe.result.type}}</small></div><strong>×{{selectedPublished.recipe.result.quantity}}</strong></div>
+            <button type="button" class="cc-secondary-action cc-open-result" data-action="open-published-result"><i class="fa-solid fa-pen-to-square"></i> Edit Crafted Item</button>
+            {{else}}<div class="cc-empty-row">No output snapshot.</div>{{/if}}
+          </div>
+        </div>
+      </section>
+      {{else}}
+      <div class="cc-knowledge-empty">
+        <i class="fa-solid fa-book-open"></i>
+        <strong>No published Knowledge Sources</strong>
+        <p>Create a Recipe draft, save it, and publish it to Learn Sources. It will appear here as the canonical published definition.</p>
+        <button type="button" class="cc-primary-action" data-action="show-drafts"><i class="fa-solid fa-pen-ruler"></i> Go to Drafts</button>
+      </div>
+      {{/if}}
+    </div>
+
+    <footer class="cc-footer cc-knowledge-footer">
+      <button type="button" class="cc-secondary-action" data-action="open-learn-sources" data-tooltip="Open the Compendium of published Recipes"><i class="fa-solid fa-book"></i> Open Learn Sources</button>
+      <button type="button" class="cc-primary-action" data-action="show-drafts"><i class="fa-solid fa-pen-ruler"></i> Drafts / Recipe Builder</button>
+    </footer>
+    {{/if}}
+  </main>
+</section>
